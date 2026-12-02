@@ -227,6 +227,14 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
       targets are not dangling upstream; the API-guide refresh is committed and
       the five-target import is staged for the next commit. The review must be
       re-run for the new head.
+- [x] (2026-12-02T04:10Z) CI `build-test` on `a3c33a5` failed at the
+      **Spelling**
+      step: `mold` in the imported `7-2-2-dual-renderer-metadata.md` should be
+      `mould`. The local gate had passed only because the file was untracked at
+      the time. Fixed by adding one exact full-line pattern to
+      `typos.local.toml` and committing the regenerated `typos.toml`; the local
+      spelling gate now passes with the file tracked. The release builds had
+      already passed on that head.
 - [ ] CodeRabbit re-review, finding disposition, readiness, and merge.
 - [ ] `EP-M4` complete: PR merged and post-merge checks verified.
 
@@ -264,6 +272,15 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
   `tables: false`. Impact: the first link-target trial produced a false "cannot
   import" signal; the real gate run cleared all five targets, so they were
   imported.
+- Observation: the spelling gate does not see untracked documentation.
+  Evidence: `make spelling` passed while the five imported files were
+  untracked, but CI failed on `mold` in the now-tracked
+  `7-2-2-dual-renderer-metadata.md`; rerunning locally after the commit
+  reproduced it. Impact: new documents must be staged before the spelling gate
+  is trusted. The upstream line wraps `install-mold` and `mold` in
+  double-backtick code spans, which the shared single-backtick mask does not
+  cover, so `typos.local.toml` carries one exact full-line pattern and the
+  generated `typos.toml` is committed with it.
 
 ## Decision log
 
