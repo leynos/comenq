@@ -265,6 +265,12 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
       recorded as errata under D9; the ADR-0012 9-1-1 link stays outside the
       documented boundary, with the trial spelling failure recorded as the
       evidence. Gates and CI must be re-run for the new head.
+- [x] (2026-12-02T07:35Z) Seventh CodeRabbit pass completed with **2 minor
+      findings**, both upstream users-guide errata: the `guide-policy-deny`
+      block repeats the fail-fast defect of `guide-policy-ci`, and the
+      subprocess-cleanup guarantee does not cover a descendant that creates its
+      own session. Both are recorded under D10 in the provenance. No code or
+      test changes; the Markdown gates must be re-run for the final head.
 - [ ] CodeRabbit re-review, finding disposition, readiness, and merge.
 - [ ] `EP-M4` complete: PR merged and post-merge checks verified.
 
@@ -386,6 +392,14 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
   byte-for-byte upstream copies, recorded as errata with reader guidance; the
   9-1-1 link is outside the documented boundary, and a trial import failed the
   spelling gate on a commit hash. Date/Author: 2026-12-02, migration agent.
+- D10. Decision: record two more users-guide errata rather than edit the copy.
+  Rationale: the seventh CodeRabbit pass found that the `guide-policy-deny`
+  block repeats the fail-fast defect of `guide-policy-ci`, and that the
+  subprocess helper's "no descendant outlives the test" guarantee covers only
+  descendants in the root child's process group, not a descendant that creates
+  its own session. Both are defects in byte-for-byte upstream text; the
+  provenance records the corrected reading and the safe usage. Date/Author:
+  2026-12-02, migration agent.
 
 ## Outcomes & retrospective
 

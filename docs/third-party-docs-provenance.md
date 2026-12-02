@@ -266,8 +266,26 @@ byte-identical at both commits).
     jq -e '.mode != "off"' out/policy-report.json
   ```
 
-  This affects only the documentation's example. Nothing in this repository runs
-  `cargo orthohelp`, and the daemon's own behaviour is unaffected.
+  The `guide-policy-deny` block at line 3347 has the same shape:
+
+  ```console
+  cargo orthohelp --check-agent-native --policy-mode deny --package my-cli --out-dir out
+  jq -e '.summary.deny == 0' out/policy-report.json
+  ```
+
+  Join those two lines with `&&` (or run under `set -e`) as well; otherwise a
+  failure after a report with `summary.deny == 0` is written can still leave
+  `jq` passing. Both examples affect only documentation. Nothing in this
+  repository runs `cargo orthohelp`, and the daemon's behaviour is unaffected.
+
+- `docs/ortho-config/docs/users-guide.md` says the subprocess helper guarantees
+  that "no descendant outlives the test" (lines 1726-1729). The helper starts
+  the root child in its own process group and kills that group on timeout, so
+  the guarantee covers only descendants that remain in that group. A descendant
+  that creates its own session or process group, for example through `setsid`,
+  is outside the group kill and can outlive the timeout. Read the guarantee
+  with that limit, and give a test that deliberately detaches a child its own
+  cleanup.
 
 - `docs/ortho-config/docs/adrs/adr-0003-define-schema-ownership-for-agent-native-contracts.md`
   writes the policy-report owner as `cargo-orthohelp::policy` at lines 58 and
