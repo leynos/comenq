@@ -247,6 +247,14 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
       and `mis-split`, and the provenance errata were updated, including
       removal of the now-resolved ADR-0014 `design.md` anchor erratum. The new
       head needs its own gates, CI and review.
+- [x] (2026-12-02T05:45Z) Fifth CodeRabbit pass completed with **4 minor
+      findings**, all in imported documentation: ADR-0012's ADR-0030 link was
+      unresolved; `design.md` section 4.8 and ADR-0029 appear to disagree about
+      Windows `XDG_CONFIG_HOME`; four `rust,no_run` blocks in the v0.11.0 guide
+      cannot compile; and the retained-files inventory omitted `adr-0003` and
+      the other retained second-level targets. Fixed under D8 by importing
+      ADR-0030 (hash `b85c304c…`), recording the two upstream errata, and
+      correcting the inventory. Gates and CI must be re-run for the new head.
 - [ ] CodeRabbit re-review, finding disposition, readiness, and merge.
 - [ ] `EP-M4` complete: PR merged and post-merge checks verified.
 
@@ -347,6 +355,16 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
   full-line spelling exceptions cover the hyphenated compounds `mis-typed` and
   `mis-split`. The `design.md` import also resolves the earlier ADR-0014 anchor
   erratum, which was removed. Date/Author: 2026-12-02, migration agent.
+- D8. Decision: import ADR-0030 and record two further upstream errata, rather
+  than editing any imported copy. Rationale: the fifth CodeRabbit pass found
+  ADR-0012's "Amended by" link to ADR-0030 unresolved, an apparent conflict
+  between `design.md` section 4.8 and ADR-0029 over Windows `XDG_CONFIG_HOME`,
+  and four `rust,no_run` examples in the v0.11.0 guide that omit imports and
+  elided fields. ADR-0030 is 214 lines, lint-clean and links only back to
+  ADR-0012, so importing it is a complete fix. The other two are upstream text
+  defects preserved byte-for-byte; the provenance records how to read them. The
+  retained-files inventory was corrected to list every retained second-level
+  target. Date/Author: 2026-12-02, migration agent.
 
 ## Outcomes & retrospective
 

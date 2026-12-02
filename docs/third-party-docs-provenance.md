@@ -48,6 +48,7 @@ broken `development-build-standard` anchor, a changelog that predated the
 | `docs/adrs/adr-0016-dual-renderer-metadata-surface.md`                      | `docs/ortho-config/docs/adrs/adr-0016-dual-renderer-metadata-surface.md`                      | `9c1bb967122263055cd144ffe51debeeac3557dfb592cbd4d004fac39ba5038b` |
 | `docs/adrs/adr-0026-profile-field-redaction.md`                             | `docs/ortho-config/docs/adrs/adr-0026-profile-field-redaction.md`                             | `40f314f193330c495a9ceb2ed58a9e9cc218baff1194957d61b212adffcceef2` |
 | `docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `docs/ortho-config/docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `cecff9cb187ef9d06b660e672b7851f1cfe060279f821362c7a84f4c023f8d9e` |
+| `docs/adrs/adr-0030-derive-cli-layer-presence-from-value-sources.md`        | `docs/ortho-config/docs/adrs/adr-0030-derive-cli-layer-presence-from-value-sources.md`        | `b85c304c4e2c6ba9f424eb7b7afe3bb39a3e5905ebaa7fceca3d033c035ae615` |
 | `docs/cargo-orthohelp-api-guide.md`                                         | `docs/ortho-config/docs/cargo-orthohelp-api-guide.md`                                         | `59ea64b14382df3b3eca1f1d741ff1d8de74f116a0f16300617cd7a72554a97f` |
 | `docs/cargo-orthohelp-design.md`                                            | `docs/ortho-config/docs/cargo-orthohelp-design.md`                                            | `3db1be69290324ab57c4432e7fc907ff6f30f1eb4adbe4def6478f7769bd6a2e` |
 | `docs/design.md`                                                            | `docs/ortho-config/docs/design.md`                                                            | `f35a99877bed8875af7a7dd38af575f8dbe141b00f4ae3a1e736675c3120de7d` |
@@ -56,21 +57,30 @@ broken `development-build-standard` anchor, a changelog that predated the
 
 ### Retained files
 
-The only remaining earlier copies are the historical v0.6.0, v0.7.0, v0.9.0 and
-v0.10.0 migration guides, which are byte-identical at the pinned commit, and the
-`examples/hello_world/README.md` landing page, whose bytes are also identical
-at v0.10.0 and v0.12.0. The v0.10.0 section below remains the historical record
-for the copies it lists; where a destination also appears above, the v0.12.0
-row is the current bytes.
+Earlier copies still present are:
+
+- the historical v0.6.0, v0.7.0, v0.9.0 and v0.10.0 migration guides, which are
+  byte-identical at the pinned commit;
+- the `examples/hello_world/README.md` landing page, whose bytes are identical
+  at v0.10.0 and v0.12.0; and
+- the second-level link targets first imported for v0.10.0 and unchanged by
+  this refresh: `adr-0003`, `adr-0007`, `adr-0014`,
+  `agent-native-cli-design.md`,
+  `clap-mangen-cargo-orthohelp-migration-guide.md`,
+  `rstest-bdd-doc-provenance.md` and `rstest-bdd-v0-6-0-migration-guide.md`.
+
+The v0.10.0 section below remains the historical record for the copies it
+lists; where a destination also appears above, the v0.12.0 row is the current
+bytes.
 
 The boundary stops at the direct link targets of the three authoritative
-documents, the two imported ADRs and the v0.11.0 guide. Links out of those
-targets, such as `adr-0005`, `adr-0030`, the 9-1-1 and 9-1-2 execplans, the
-RFCs and `roadmap.md`, are present at the pinned upstream commit but are not
-part of this corpus. This is the same second-level boundary the v0.10.0 record
-drew: the imported files are byte-for-byte upstream copies, and the links out
-of them remain unresolved here exactly as a reader would find in any partial
-mirror, not because upstream lacks the targets.
+documents, the imported ADRs and the v0.11.0 guide. Links out of those targets,
+such as `adr-0005`, the 9-1-1 and 9-1-2 execplans, the RFCs and `roadmap.md`,
+are present at the pinned upstream commit but are not part of this corpus. This
+is the same second-level boundary the v0.10.0 record drew: the imported files
+are byte-for-byte upstream copies, and the links out of them remain unresolved
+here exactly as a reader would find in any partial mirror, not because upstream
+lacks the targets.
 
 ### Relative-link mapping
 
@@ -83,6 +93,7 @@ mirror, not because upstream lacks the targets.
 | `adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `docs/ortho-config/docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | v0.12.0               |
 | `adrs/adr-0010-behavioural-metadata-attribute-surface.md`              | `docs/ortho-config/docs/adrs/adr-0010-behavioural-metadata-attribute-surface.md`              | v0.12.0               |
 | `adrs/adr-0012-profile-selection-and-layering.md`                      | `docs/ortho-config/docs/adrs/adr-0012-profile-selection-and-layering.md`                      | v0.12.0               |
+| `adrs/adr-0030-derive-cli-layer-presence-from-value-sources.md`        | `docs/ortho-config/docs/adrs/adr-0030-derive-cli-layer-presence-from-value-sources.md`        | v0.12.0               |
 | `adrs/adr-0026-profile-field-redaction.md`                             | `docs/ortho-config/docs/adrs/adr-0026-profile-field-redaction.md`                             | v0.12.0               |
 | `../design.md`                                                         | `docs/ortho-config/docs/design.md`                                                            | v0.12.0               |
 | `../execplans/7-2-2-dual-renderer-metadata.md`                         | `docs/ortho-config/docs/execplans/7-2-2-dual-renderer-metadata.md`                            | v0.12.0               |
@@ -312,6 +323,23 @@ byte-identical at both commits).
   "Localized help text" bullet, and at line 91, in the `src/localizer.rs`
   description. Only the spacing is wrong; the punctuation is the correct
   typographic apostrophe.
+
+- `docs/ortho-config/docs/design.md` section 4.8 says that on Windows the crate
+  "does not consult `XDG_CONFIG_HOME` at all", while ADR-0029 lists
+  `XDG_CONFIG_HOME` among the values an injected source anchors. Read section
+  4.8 as describing the platform default-directory provider, which uses the
+  Known Folder API (`%APPDATA%` and `%LOCALAPPDATA%`), and ADR-0029 as
+  describing a value the caller or an injected source explicitly names. A
+  Windows deployment that needs a particular location should name it through
+  the injected source or a fully qualified path rather than relying on the
+  platform fallback.
+
+- `docs/ortho-config/docs/v0-11-0-migration-guide.md` marks four `rust,no_run`
+  blocks (lines 68, 78, 89 and 112) as compiling examples, but they omit
+  required imports and elide struct fields with `// …`, so they cannot compile.
+  `no_run` suppresses execution, not compilation. Read them as illustrative
+  fragments or treat the fences as `ignore`; upstream should complete the
+  examples or change the fences.
 
 No file above was edited. Each entry names a defect in an imported upstream
 copy, preserved rather than rewritten, so every recorded SHA-256 above remains
