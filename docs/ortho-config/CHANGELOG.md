@@ -2,6 +2,270 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.12.0] - 2026-11-30
+
+_Applications upgrading from v0.11.0 can follow the
+[v0.12.0 migration guide](docs/v0-12-0-migration-guide.md)._
+
+### Changed (configuration discovery)
+
+- **Breaking:** Explicit configuration selectors fail closed. A non-empty path
+  named by `ConfigDiscoveryBuilder::env_var` is now a required candidate, as is
+  any path added through `add_required_path`. `ConfigDiscovery::load_first`
+  returns the aggregated error when a required candidate is missing,
+  unreadable, malformed, uses a disabled format, cannot expand its `extends`
+  chain, or is a relative selector the environment source cannot anchor, even
+  when a later automatic candidate loads. Previously a selector value was
+  optional, so a broken selected file was suppressed by a later successful
+  candidate.
+- **Empty required paths and non-Unicode selections fail closed too.** An empty
+  path passed to `add_required_path` is reported as a required failure instead
+  of being silently dropped, so a fallback can no longer stand in for a path
+  that names no file. Selected paths are now read as spelled: a name that is
+  not valid Unicode is opened natively rather than through a lossy
+  replacement-character alias, which could otherwise load a different file and
+  hide the required one. Malformed JSON5 and YAML files also report
+  `OrthoError::File` with their path when composed through `compose_layers`,
+  matching `load_first` instead of surfacing as `OrthoError::Merge`. Unset and
+  empty selector values still select nothing, and automatic discovery
+  candidates remain optional; this preserves the buffered-error policy for
+  automatic discovery established for
+  [#96](https://github.com/leynos/ortho-config/issues/96). Derived loaders
+  already surfaced required errors from `compose_layers`, so they inherit the
+  stricter selector policy. See
+  [#437](https://github.com/leynos/ortho-config/issues/437) and
+  [the discovery contract](docs/users-guide.md#handle-every-load_first-outcome).
+
+### Changed (configuration and metadata)
+
+- **Breaking:** Add `output` to Rust documentation and agent command metadata,
+  and require `profile_field` in documentation field literals. Use the
+  constructors when building `ProfilesDeclaration`. Existing JSON remains
+  readable
+  ([#661](https://github.com/leynos/ortho-config/pull/661), [#593](https://github.com/leynos/ortho-config/pull/593)).
+- **Breaking:** Require `RequiredConfigSchema` for typed subcommand loaders.
+  The `OrthoConfig` derive provides it automatically. Derived loaders report
+  determinable missing settings through `OrthoError::MissingRequiredValues`
+  ([#589](https://github.com/leynos/ortho-config/pull/589)).
+- **Breaking:** Deep-merge sibling nested environment variables in `CsvEnv`.
+  A key set as both a scalar and an object now fails with a conflict diagnostic
+  ([#780](https://github.com/leynos/ortho-config/pull/780)).
+- **Breaking:** Rename `roff::escape::escape_macro_arg` to `escape_quoted_arg`
+  and provide `escape_unquoted_arg` for bare arguments. The encoders accept
+  `Into<RawText>` ([#727](https://github.com/leynos/ortho-config/pull/727)).
+- Prefer the requested locale for agent-context summaries, with fallback to
+  `en-US`, a matching language, and embedded defaults
+  ([#754](https://github.com/leynos/ortho-config/pull/754)).
+
+### Fixed (Windows injected paths)
+
+- **Only `Path::is_absolute()` counts as complete for an injected working
+  directory.** A drive-less rooted path such as `\config.toml` is now anchored
+  to the injected directory's drive, UNC share, or verbatim prefix instead of
+  the process's current drive, and a drive-relative path such as
+  `C:config.toml` cannot be anchored. It is rejected as a required error when
+  used as an explicit configuration selector, or skipped when it names an
+  automatic discovery directory. Subcommand path discovery, which has no
+  working directory to anchor against, now treats both shapes as unusable and
+  moves on to the next rung of its home ladder. Unix-likes are unchanged: `/x`
+  is absolute there
+  ([#699](https://github.com/leynos/ortho-config/issues/699)). See
+  [ADR-0029](docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md)
+  and the
+  [v0.12.0 migration guide](docs/v0-12-0-migration-guide.md#4-review-windows-path-shapes-on-an-injected-working-directory).
+
+### Added (bounded `extends` resolution)
+
+- **`extends` chains are bounded and resolved iteratively.**
+  `ortho_config::MAX_EXTENDS_DEPTH` documents the maximum number of files in
+  one chain (64). A deeper chain now fails with the new
+  `OrthoError::ExtendsDepthExceeded { limit, chain }` variant, which names the
+  limit and the chain resolved so far, instead of reading a potentially
+  unbounded number of files. The bound is a file count, not a byte budget. Both
+  the plain and the layered loaders walk the chain in a loop, so a long acyclic
+  chain no longer risks the embedding process's stack. Cycle detection and
+  ancestor-first layer ordering are unchanged: a repeat among the files the
+  walk has already admitted, including one detected at the depth limit, is
+  still reported as `CyclicExtends`. A loop whose closing edge would only be
+  reachable through more files than the limit permits is reported as the depth
+  error instead, because the extra file is rejected before its `extends` value
+  is read ([#439](https://github.com/leynos/ortho-config/issues/439)).
+
+### Added (CLI spelling opt-outs)
+
+- **`cli_long = false` and `cli_short = false` withhold a derived flag.** The
+  documentation metadata describes only the flags that exist, so a handwritten
+  parser is not misrepresented by the kebab-cased long name and first-letter
+  short name the derive used to invent. The opt-out is accepted in the flat
+  keys and in the nested `cli(long = …)` and `cli(short = …)` forms, and a
+  disabled spelling claims neither a reserved name nor a short letter.
+  Disabling both spellings is equivalent to `skip_cli`, except on a root
+  `config_path` field, which must keep one spelling because discovery reads the
+  parsed argument unconditionally: the field keeps its environment and file
+  metadata and the parser carries no argument for it. `cli_long = true` and
+  `cli_short = true` are rejected with a diagnostic that points at omission as
+  the way to derive the spelling
+  ([#631](https://github.com/leynos/ortho-config/issues/631)).
+
+### Changed (nested `cli(...)` keys)
+
+- **An unknown key inside `cli(...)` is now a compile error.** The group
+  accepts only `long`, `short`, `value_name`, and `hide_in_help`. Previously a
+  near miss such as `cli(no_short)` was accepted and discarded, so an author
+  who guessed at an opt-out spelling believed it had taken effect while the
+  derived flag was still emitted. The diagnostic names the accepted keys. The
+  top-level `#[ortho_config(...)]` namespace keeps its forwards-compatible
+  discard. See section 6 of the
+  [v0.12.0 migration guide](docs/v0-12-0-migration-guide.md#6-correct-nested-cli-keys-and-review-cli-spellings)
+  ([#631](https://github.com/leynos/ortho-config/issues/631)).
+
+### Added (command documentation)
+
+- Declare structured output and exit classes for commands and check the
+  resulting metadata for data commands that lack JSON support
+  ([#661](https://github.com/leynos/ortho-config/pull/661)).
+- Mark profile fields as secret or reference-only to withhold value-bearing
+  metadata from generated documentation, and publish an optional names-only
+  profile catalogue ([#593](https://github.com/leynos/ortho-config/pull/593)).
+- Validate downstream skill manifest command paths and flags against an
+  explicit command surface
+  ([#592](https://github.com/leynos/ortho-config/pull/592)).
+- Choose whether Fluent adds Unicode isolation marks to localized messages and
+  Clap errors ([#748](https://github.com/leynos/ortho-config/pull/748)).
+- Document a derive-based template for Cargo external subcommands
+  ([#590](https://github.com/leynos/ortho-config/pull/590)).
+
+### Added (environment value parsing)
+
+- Register a custom value parser for one configuration path in a manually
+  composed `CsvEnv` provider. The parser receives the raw value for that path,
+  so one field can accept forms such as `1` for a Boolean while other fields
+  keep the default parsing rules
+  ([#789](https://github.com/leynos/ortho-config/pull/789)).
+
+- Document and test the `CsvEnv` telemetry contract. Each normal collection
+  emits one attempt and one terminal event. Its bounded failure category
+  carries neither the environment key nor its value
+  ([#781](https://github.com/leynos/ortho-config/pull/781)).
+
+### Fixed (documentation generation)
+
+- Escape metadata for its destination in generated man pages so values are
+  rendered as text ([#727](https://github.com/leynos/ortho-config/pull/727)).
+- Omit hidden subcommands from localized fallback diagnostics. Clap's supplied
+  suggestions remain authoritative
+  ([#779](https://github.com/leynos/ortho-config/pull/779)).
+- Require a plain Rust type path for `--root-type` and
+  `package.metadata.ortho_config.root_type` when generating bridge code
+  ([#430](https://github.com/leynos/ortho-config/issues/430)).
+- Bound reads of existing documentation cache entries during cache updates
+  ([#433](https://github.com/leynos/ortho-config/issues/433)).
+
+### Fixed (configuration precedence)
+
+- Preserve explicit CLI values that equal the configured default. An omitted
+  flag leaves lower layers in effect. For renamed root fields, accepted Serde
+  spellings can differ across layers. Scalars use the higher-layer value and
+  collections follow their configured merge strategy
+  ([#723](https://github.com/leynos/ortho-config/pull/723)).
+
+## [0.11.0] - 2026-11-15
+
+### Deprecated (test helpers)
+
+- **The process-mutating helpers in `ortho_config_test_helpers` are
+  deprecated.** `env::set_var`, `env::remove_var`, `env::lock`, `env::scope`,
+  `env::scope_with`, `env::scope_from_iter`, `env::with_lock`, the
+  `EnvVarGuard`, `EnvVarLock` and `EnvScope` types, and `cwd::set_dir` with
+  `CwdGuard` now warn. Changing the process environment or working directory
+  forces every test in the binary to serialize, which leaves runner cores idle.
+  Inject a `MapEnv` (pinning the directory with `MapEnv::with_current_dir`) and
+  call the `_with_env` loaders, or run a process-backed code path in a child
+  process. They will be removed in a later release; see the
+  [v0.11.0 migration guide](docs/v0-11-0-migration-guide.md).
+- **ortho-config's own tests no longer change process-wide state.**
+  `clippy.toml` disallows `std::env::set_var`, `std::env::remove_var` and
+  `std::env::set_current_dir`; the deprecated helpers carry the only remaining
+  `#[expect(clippy::disallowed_methods)]` sites.
+
+### Added (environment injection)
+
+- **The injected environment now carries the working directory.**
+  `EnvSource::current_dir` is a defaulted method that reads the process working
+  directory, so existing sources and callers are unchanged. `MapEnv` gains
+  `with_current_dir` to pin it, and the derived loaders resolve the implicit
+  project root through it. A test can therefore load project files from a
+  temporary directory without changing the process's own.
+- **Single-environment entry points.** `OrthoConfig::load_from_iter_with_env`,
+  the generated `compose_layers_from_iter_with_env` and
+  `load_with_profile_from_iter_with_env`, and
+  `SubcmdConfigMerge::load_and_merge_with_env` and
+  `load_and_merge_with_matches_with_env` take one `Arc<E>` that backs both the
+  discovery and merge layers. They wrap the existing `_with_sources` methods.
+  See
+  [the users' guide](docs/users-guide.md#use-one-environment-and-inject-the-working-directory).
+- **Relative paths the source names resolve against its working directory.** A
+  relative config-path selector, `XDG_CONFIG_HOME` or `HOME` in derived
+  discovery is resolved against the injected working directory rather than the
+  process's, and is dropped when the source cannot report one; the selector
+  telemetry reports that as the bounded state `dropped`. In subcommand path
+  discovery a relative or empty `HOME`, `USERPROFILE`, or platform fallback
+  counts as unset. A failed working-directory lookup makes the subcommand
+  `_with_env` loaders return a validation error instead of falling back to `.`.
+  For the process source nothing changes. Drive-less rooted Windows paths are
+  kept as written; see
+  [issue 699](https://github.com/leynos/ortho-config/issues/699).
+
+### Changed (internal)
+
+- **Lint refactor for the macro-aware complexity rule.** About fifty functions
+  in the derive parsers, the artefact-lock code, `cargo-orthohelp`, and the
+  tests were split into named helpers so the rolling Whitaker suite's
+  `bumpy_road_function` rule passes. Behaviour is unchanged.
+
+### Added (renderer metadata)
+
+- **Dual-renderer metadata (roadmap 7.2.2).** Commands can now declare how they
+  render, not just what they do, through a sibling `renderer(...)` attribute
+  with independent `human(...)` and `machine(...)` groups. Each group can state
+  support, terminal sensitivity, closed-stdin behaviour, colour, emoji,
+  progress, pager, width, accessibility, plain-output availability, the stdout
+  and stderr content categories, and which output fields may be localized. The
+  declaration flows into documentation IR and, through the `cargo-orthohelp`
+  bridge, into agent context as a `renderer` object. Nothing is inferred from
+  command names, flags, terminal detection, or locale, and a subcommand does
+  not inherit its parent's declaration. Commands that declare nothing keep
+  their previous observable behaviour: human output supported, machine output
+  not. See [ADR-0016](docs/adrs/adr-0016-dual-renderer-metadata-surface.md) and
+  [the user's guide](docs/users-guide.md#declare-how-a-command-renders-its-output).
+
+### Changed (source compatibility)
+
+- **Breaking for struct-literal construction:** documentation IR
+  (`ortho_config::docs::DocMetadata`) and the mirrored
+  `cargo_orthohelp::schema::DocMetadata` gained a `renderer` field, and the
+  localized IR used for per-locale artefacts carries it through. Code that
+  assembles these documents by struct literal must name `renderer: None`;
+  `AgentCommand` consumers must supply `renderer: RendererContract::default()`,
+  because the type does not implement `Default`. The field is
+  `#[serde(default)]`, so JSON without `renderer` still deserializes. Generated
+  agent commands always include the key, so update exact-output snapshots and
+  fixed-key validators. Documentation IR omits the field when undeclared. See
+  the [v0.11.0 migration guide](docs/v0-11-0-migration-guide.md) for the source
+  edits and roadmap 13.1 for the constructor-based remedy.
+
+### Removed (test helpers)
+
+- **Breaking for `ortho_config_test_helpers` users:** the `figment` module
+  (`with_jail` and `figment_error`) is gone, along with the crate's `figment`
+  dependency. Migrate each caller to an injected environment: back the
+  derive-generated `load_from_iter_with_sources` or
+  `compose_layers_from_iter_with_sources` with a `MapEnv`, and name the
+  configuration file with an absolute `CONFIG_PATH` selector in the discovery
+  source. Nothing then needs a jail, a working-directory change, or a
+  process-environment write. See
+  [the users' guide](docs/users-guide.md#resolve-discovery-and-merging-without-process-state).
+
 ## [0.10.0] - 2026-10-24
 
 _Applications upgrading from 0.9 should follow the
@@ -313,6 +577,8 @@ also records changes first published in 0.8.0 and earlier._
 - Add doc comments to generated `OrthoConfig` support structs so crates with
   strict `missing_docs` linting build without broad suppressions (closes #253).
 
+[0.12.0]: https://github.com/leynos/ortho-config/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/leynos/ortho-config/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/leynos/ortho-config/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/leynos/ortho-config/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/leynos/ortho-config/compare/v0.8.0...v0.9.0
