@@ -54,6 +54,7 @@ broken `development-build-standard` anchor, a changelog that predated the
 | `docs/design.md`                                                            | `docs/ortho-config/docs/design.md`                                                            | `f35a99877bed8875af7a7dd38af575f8dbe141b00f4ae3a1e736675c3120de7d` |
 | `docs/developers-guide.md`                                                  | `docs/ortho-config/docs/developers-guide.md`                                                  | `882df149828e85e77d6026c241c835086cf052312abe27536ff6ba03077ae0a0` |
 | `docs/execplans/7-2-2-dual-renderer-metadata.md`                            | `docs/ortho-config/docs/execplans/7-2-2-dual-renderer-metadata.md`                            | `4e510bde6721da6f57d2a929cde35dcd0211b0971fc44736b5db409bf4a02cee` |
+| `docs/roadmap.md`                                                           | `docs/ortho-config/docs/roadmap.md`                                                           | `f1151bf6c5fe4be64b043c615e5a415a1dbf7c1b34a7fa7a4ce3deb6641ab667` |
 
 ### Retained files
 
@@ -75,12 +76,12 @@ bytes.
 
 The boundary stops at the direct link targets of the three authoritative
 documents, the imported ADRs and the v0.11.0 guide. Links out of those targets,
-such as `adr-0005`, the 9-1-1 and 9-1-2 execplans, the RFCs and `roadmap.md`,
-are present at the pinned upstream commit but are not part of this corpus. A
-trial import of `9-1-1-profile-metadata.md` also fails this repository's
-spelling gate on the commit hash `36ba848d`, so importing it byte-for-byte
-would need another suppression; the closure would continue through `rfcs`,
-`roadmap.md` and the remaining ADRs in the same way. This is the same
+such as `adr-0005`, the 9-1-1 and 9-1-2 execplans, the RFCs and the remaining
+design ADRs, are present at the pinned upstream commit but are not part of this
+corpus. A trial import of `9-1-1-profile-metadata.md` also fails this
+repository's spelling gate on the commit hash `36ba848d`, so importing it
+byte-for-byte would need another suppression; the closure would continue
+through the RFCs and the remaining ADRs in the same way. This is the same
 second-level boundary the v0.10.0 record drew: the imported files are
 byte-for-byte upstream copies, and the links out of them remain unresolved here
 exactly as a reader would find in any partial mirror, not because upstream
@@ -101,6 +102,7 @@ lacks the targets.
 | `adrs/adr-0026-profile-field-redaction.md`                             | `docs/ortho-config/docs/adrs/adr-0026-profile-field-redaction.md`                             | v0.12.0               |
 | `../design.md`                                                         | `docs/ortho-config/docs/design.md`                                                            | v0.12.0               |
 | `../execplans/7-2-2-dual-renderer-metadata.md`                         | `docs/ortho-config/docs/execplans/7-2-2-dual-renderer-metadata.md`                            | v0.12.0               |
+| `roadmap.md`                                                           | `docs/ortho-config/docs/roadmap.md`                                                           | v0.12.0               |
 | `adrs/adr-0004-cargo-external-subcommand-entry-point.md`               | `docs/ortho-config/docs/adrs/adr-0004-cargo-external-subcommand-entry-point.md`               | v0.12.0               |
 | `cargo-orthohelp-api-guide.md`                                         | `docs/ortho-config/docs/cargo-orthohelp-api-guide.md`                                         | v0.12.0               |
 | `cargo-orthohelp-design.md`                                            | `docs/ortho-config/docs/cargo-orthohelp-design.md`                                            | v0.12.0               |
@@ -379,6 +381,26 @@ byte-identical at both commits).
   Read that reference as the developers guide's `with_available_names(names)`
   documentation at `docs/ortho-config/docs/developers-guide.md` line 2247. The
   redaction link in the same guide at line 352 is accurate.
+
+- `docs/ortho-config/docs/users-guide.md` line 1377, in the missing-required-
+  values example, prints any error other than `MissingRequiredValues` and
+  returns from `main` with status 0. The library deliberately never exits, but
+  a binary that treats a failed load as fatal should return a non-zero status
+  from that branch, for example with `std::process::exit(1)` or
+  `ExitCode::FAILURE`. Read the example as showing reporting, not exit policy.
+
+- `docs/ortho-config/docs/design.md` line 1067 still draws the removed
+  `load_subcommand_config<T>()` entry point in the subcommand-merging diagram,
+  while the preceding text says the helpers were removed in v0.5.0. The
+  supported interface is the `SubcmdConfigMerge` trait's `load_and_merge`
+  method (documented at line 1046), not the legacy function.
+
+- `docs/ortho-config/docs/developers-guide.md` lines 101-102 say the repository
+  keeps "no real-tool integration fixtures or CI lane", while lines 116-121
+  describe the `production-proofs` CI job that installs Verus and runs the
+  registered production proofs. Read the first statement as scoped to fixtures
+  that test the prover tool's own accept/reject behaviour, which live in
+  rust-prover-tools; the production-proofs lane is a separate, real CI job.
 
 No file above was edited. Each entry names a defect in an imported upstream
 copy, preserved rather than rewritten, so every recorded SHA-256 above remains

@@ -276,6 +276,15 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
       redaction section, not the `with_available_names` catalogue. Recorded
       under D11 in the provenance. No code or test changes; the Markdown gates
       must be re-run for the final head.
+- [x] (2026-12-02T08:55Z) Ninth CodeRabbit pass completed with **4 minor
+      findings**, all in imported documentation: the design document's
+      roadmap link was unresolved; a users-guide example returns status 0 on an
+      unhandled configuration error; a design diagram still shows the removed
+      `load_subcommand_config`; and a developers-guide statement conflicts with
+      the documented `production-proofs` CI job. Fixed under D12 by importing
+      the roadmap (hash `f1151bf6…`) and recording the three errata. The
+      review is converged for this migration; every remaining finding is an
+      upstream-copy defect recorded with reader guidance.
 - [ ] CodeRabbit re-review, finding disposition, readiness, and merge.
 - [ ] `EP-M4` complete: PR merged and post-merge checks verified.
 
@@ -411,6 +420,20 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
   attaching a list of profile names; the correct reference is the developers
   guide's `with_available_names(names)` documentation at line 2247. The
   vendored copy stays byte-for-byte and the provenance records the correction.
+  Date/Author: 2026-12-02, migration agent.
+
+- D12. Decision: import `roadmap.md`, record three final upstream errata, and
+  treat the CodeRabbit review as converged for this migration. Rationale: the
+  ninth pass found the design document's roadmap link unresolved (the 1,496-
+  line roadmap passes every gate, so it was imported), a users-guide example
+  that returns status 0 on an unhandled configuration error, a design diagram
+  still showing the removed `load_subcommand_config`, and a developers-guide
+  statement that conflicts with the documented `production-proofs` CI job. All
+  four are upstream-copy issues; the provenance records the three errata and
+  the import. Across eleven passes, every finding in code, tests, manifests and
+  authored documentation was fixed; the remaining findings are defects in
+  byte-for-byte upstream copies, now recorded with reader guidance. Further
+  reviews of the vendored corpus are not a condition for merging the migration.
   Date/Author: 2026-12-02, migration agent.
 
 ## Outcomes & retrospective
