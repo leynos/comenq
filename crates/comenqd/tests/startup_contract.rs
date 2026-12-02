@@ -149,3 +149,38 @@ fn startup_failure_exits_non_zero_and_reports_on_stderr(
 
     assert_startup_failure(&output, what, must_contain);
 }
+
+/// Write a chain of `depth` files and return the deepest file's path.
+///
+/// The root file is an otherwise valid configuration, and each later file
+/// extends its predecessor by relative name. The returned path is the file the
+/// daemon is asked to load.
+fn write_extends_chain(dir: &Path, depth: usize) -> std::path::PathBuf {
+    let file_name = |index: usize| format!("config-{index:02}.toml");
+    for index in 1..=depth {
+        let path = dir.join(file_name(index));
+        let contents = if index == 1 {
+            "github_token='chain-token'\n".to_owned()
+        } else {
+            format!("extends = \"{}\"\n", file_name(index - 1))
+        };
+        write_file(&path, contents).expect("write configuration chain file");
+    }
+    dir.join(file_name(depth))
+}
+
+/// A valid chain that exceeds `MAX_EXTENDS_DEPTH` fails at startup with the
+/// depth diagnostic, not with an unrelated later error.
+#[test]
+fn extends_chain_beyond_the_depth_limit_fails_at_startup() {
+    let dir = tempdir().expect("create tempdir");
+    let leaf = write_extends_chain(dir.path(), ortho_config::MAX_EXTENDS_DEPTH + 1);
+
+    let output = run_daemon(&leaf, &[]);
+
+    assert_startup_failure(
+        &output,
+        "a configuration with a too-deep extends chain",
+        &["extends chain exceeds the maximum depth of 64 files"],
+    );
+}

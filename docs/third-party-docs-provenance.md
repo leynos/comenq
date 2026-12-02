@@ -76,10 +76,14 @@ bytes.
 The boundary stops at the direct link targets of the three authoritative
 documents, the imported ADRs and the v0.11.0 guide. Links out of those targets,
 such as `adr-0005`, the 9-1-1 and 9-1-2 execplans, the RFCs and `roadmap.md`,
-are present at the pinned upstream commit but are not part of this corpus. This
-is the same second-level boundary the v0.10.0 record drew: the imported files
-are byte-for-byte upstream copies, and the links out of them remain unresolved
-here exactly as a reader would find in any partial mirror, not because upstream
+are present at the pinned upstream commit but are not part of this corpus. A
+trial import of `9-1-1-profile-metadata.md` also fails this repository's
+spelling gate on the commit hash `36ba848d`, so importing it byte-for-byte
+would need another suppression; the closure would continue through `rfcs`,
+`roadmap.md` and the remaining ADRs in the same way. This is the same
+second-level boundary the v0.10.0 record drew: the imported files are
+byte-for-byte upstream copies, and the links out of them remain unresolved here
+exactly as a reader would find in any partial mirror, not because upstream
 lacks the targets.
 
 ### Relative-link mapping
@@ -327,12 +331,13 @@ byte-identical at both commits).
 - `docs/ortho-config/docs/design.md` section 4.8 says that on Windows the crate
   "does not consult `XDG_CONFIG_HOME` at all", while ADR-0029 lists
   `XDG_CONFIG_HOME` among the values an injected source anchors. Read section
-  4.8 as describing the platform default-directory provider, which uses the
-  Known Folder API (`%APPDATA%` and `%LOCALAPPDATA%`), and ADR-0029 as
-  describing a value the caller or an injected source explicitly names. A
-  Windows deployment that needs a particular location should name it through
-  the injected source or a fully qualified path rather than relying on the
-  platform fallback.
+  4.8 as describing only the platform default-directory provider, which uses
+  the Known Folder API (`%APPDATA%` and `%LOCALAPPDATA%`). Derived discovery
+  does support `XDG_CONFIG_HOME` on Windows when the source names it, as
+  ADR-0029 describes. A Windows deployment that needs a particular location
+  should name it through the injected source or a fully qualified path rather
+  than relying on the platform fallback, and should not conclude from section
+  4.8 that the variable is unsupported.
 
 - `docs/ortho-config/docs/v0-11-0-migration-guide.md` marks four `rust,no_run`
   blocks (lines 68, 78, 89 and 112) as compiling examples, but they omit
@@ -340,6 +345,14 @@ byte-identical at both commits).
   `no_run` suppresses execution, not compilation. Read them as illustrative
   fragments or treat the fences as `ignore`; upstream should complete the
   examples or change the fences.
+
+- `docs/ortho-config/docs/design.md`'s consumer-alignment list at line 1579
+  still names profile redaction among the capabilities that "remain", but the
+  decision log at line 1762 records
+  `#[ortho_config(profile_field = "secret" | "reference_only")]` redaction as
+  delivered on 2026-11-16, and ADR-0026 specifies the shipped projection. Read
+  the consumer-alignment list as historical; profile field redaction is
+  available in v0.12.0.
 
 No file above was edited. Each entry names a defect in an imported upstream
 copy, preserved rather than rewritten, so every recorded SHA-256 above remains

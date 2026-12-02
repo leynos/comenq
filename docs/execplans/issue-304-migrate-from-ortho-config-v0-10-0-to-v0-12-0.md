@@ -255,6 +255,16 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
       the other retained second-level targets. Fixed under D8 by importing
       ADR-0030 (hash `b85c304c…`), recording the two upstream errata, and
       correcting the inventory. Gates and CI must be re-run for the new head.
+- [x] (2026-12-02T06:25Z) Sixth CodeRabbit pass completed with **4 minor
+      findings**. The in-scope finding was a missing daemon-level behavioural
+      test for the depth rejection; `startup_contract.rs` now runs a valid
+      65-file chain through the real binary and asserts non-zero exit, empty
+      stdout and the depth diagnostic (startup-contract binary 4/4 passed).
+      The other three are imported-document issues: the Windows
+      `XDG_CONFIG_HOME` conflict and the stale profile-redaction entry are
+      recorded as errata under D9; the ADR-0012 9-1-1 link stays outside the
+      documented boundary, with the trial spelling failure recorded as the
+      evidence. Gates and CI must be re-run for the new head.
 - [ ] CodeRabbit re-review, finding disposition, readiness, and merge.
 - [ ] `EP-M4` complete: PR merged and post-merge checks verified.
 
@@ -365,6 +375,17 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
   defects preserved byte-for-byte; the provenance records how to read them. The
   retained-files inventory was corrected to list every retained second-level
   target. Date/Author: 2026-12-02, migration agent.
+- D9. Decision: add a daemon-level behavioural test for the depth rejection and
+  disposition the three imported-document findings as recorded errata and
+  boundary evidence. Rationale: the sixth CodeRabbit pass correctly noted that
+  the unit tests did not exercise the binary's exit status and streams for a
+  too-deep chain. `startup_contract.rs` now runs a valid 65-file chain through
+  the real daemon and asserts a non-zero exit, empty standard output and the
+  depth diagnostic; the startup-contract binary reports 4/4 passed. The Windows
+  `XDG_CONFIG_HOME` and profile-redaction inconsistencies are defects in
+  byte-for-byte upstream copies, recorded as errata with reader guidance; the
+  9-1-1 link is outside the documented boundary, and a trial import failed the
+  spelling gate on a commit hash. Date/Author: 2026-12-02, migration agent.
 
 ## Outcomes & retrospective
 
