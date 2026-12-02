@@ -210,7 +210,9 @@ the same path, and all twenty matched.
 The imported copies are recorded byte for byte, so a defect in the pinned
 upstream text is preserved rather than corrected. Corrections are recorded here
 instead, so readers are not misled while the imported bytes and their hashes
-stay verifiable against `38812c56`.
+stay verifiable against the commit recorded for each file above. The
+`users-guide.md` entry persists in the refreshed v0.12.0 copy at `00d273c3`;
+the remaining entries name files still held at the v0.10.0 commit `38812c56`.
 
 - `docs/ortho-config/docs/users-guide.md`, in the `guide-policy-ci` console
   block under "Lint the declared behaviour", documents a CI recipe as two
