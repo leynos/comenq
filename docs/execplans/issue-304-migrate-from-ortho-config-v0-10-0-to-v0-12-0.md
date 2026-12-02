@@ -79,7 +79,7 @@ Hard invariants that must hold throughout implementation.
   root, and never a bare `git stash` / `git stash pop`.
 - **No merge by the agent until the PR reaches equilibrium**; merge and release
   otherwise remain the maintainer's decision, except that this task explicitly
-  authorises the babysitting merge once all checks are green and the review has
+  authorizes the babysitting merge once all checks are green and the review has
   converged.
 
 ## Tolerances (exception triggers)
@@ -101,7 +101,7 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
 - Interface: any public API change beyond the dependency-driven signatures in
   `Constraints`.
 - Dependencies: any new direct crate requirement, or any version change other
-  than the authorised `ortho_config` repoint and the lockfile resolution it
+  than the authorized `ortho_config` repoint and the lockfile resolution it
   forces.
 - Architecture: adopting `#[derive(OrthoConfig)]`, discovery, profiles,
   localization, or `CsvEnv`, none of which the current policy expresses.
@@ -158,9 +158,27 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
       No baseline failures. Logs:
       `/tmp/baseline-nextest-<branch>.out` and
       `/tmp/baseline-cucumber-<branch>.out`.
-- [ ] `EP-M1` Import release documentation and provenance.
-- [ ] `EP-M2` Repoint dependencies, refresh the lockfile, verify the graph.
-- [ ] `EP-M3` Applicability review and regression tests.
+- [x] `EP-M1` Import release documentation and provenance (`985b718`).
+      `make fmt`, `make check-fmt`, `make markdownlint` (including spelling) and
+      `make nixie` pass; all five imported hashes survive formatting unchanged.
+- [x] (2026-12-02T01:05Z) `EP-M2` dependency repoint: `Cargo.toml` now requires
+      `ortho_config = "0.12.0"`. A targeted
+      `cargo update -p ortho_config --precise 0.12.0` changed exactly the
+      three `ortho_*` packages and left 116 dependencies unchanged. The lock
+      records the crates.io checksums `9bcc5c13…` (runtime), `b5e0862a…`
+      (macros) and `70302293…` (l10n); `cargo tree -i figment` shows one
+      `figment 0.10.19` shared with `ortho_config`.
+- [x] (2026-12-02T01:20Z) `EP-M3` applicability and regression tests
+      (`4e6af75`). The v0.11.0 and v0.12.0 sections are recorded above with
+      evidence. `crates/comenqd/src/config/tests/extends.rs` adds three tests:
+      ancestor-before-child merging, the accepted
+      `MAX_EXTENDS_DEPTH` boundary, and the overrun diagnostic. Focused run:
+      **3/3 passed** (`/tmp/focused-extends-<branch>.out`). Non-vacuity: a
+      seeded fault replacing `load_config_file(path)?` with
+      `.ok().flatten()` made the overrun test fail with
+      `expected ExtendsDepthExceeded, got Configuration file error … not
+      found`; the fault was reverted and `config.rs` verified byte-identical,
+      then the focused run returned 3/3 again.
 - [ ] `EP-M4` Full gates, CodeRabbit review, draft PR, babysit to merge.
 
 ## Surprises & discoveries
@@ -179,6 +197,16 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
   maps `figment::Error` to `Gathering`; `lib.rs` still re-exports `figment` and
   defines `OrthoResult<T> = Result<T, Arc<OrthoError>>`. Impact: production
   source is expected to need no edit.
+- Observation: the targeted update needed no transitive churn. Evidence:
+  `cargo update -p ortho_config --precise 0.12.0` reports 116 unchanged
+  dependencies, and the `Cargo.lock` diff is exactly 12 lines covering the three
+  `ortho_*` versions and checksums. Impact: the graph risk is realized as no
+  change outside the three named packages.
+- Observation: the baseline suite is larger than the one recorded for the
+  previous migration. Evidence: nextest reports **592** tests, where the #237
+  plan recorded 498; the repository has grown since. Impact: the migrated
+  inventory should be 595 if all three new tests pass and nothing else changes,
+  with the same single local exclusion.
 
 ## Decision log
 
@@ -347,10 +375,13 @@ after extraction and always win.
   Evidence: each case carries its own diagnostic needle.
 - Obligation `INV-EXTENDS`: new named boundary tests. Artefact:
   `crates/comenqd/src/config/tests/extends.rs`. Evidence: a chain of exactly
-  `MAX_EXTENDS_DEPTH` files loads; one extra file yields the variant. Red
-  stage: the overrun test fails against 0.10.0 (no variant exists) or against a
-  loader that silently truncates. Non-vacuity: the accepted-boundary case
-  proves the fixture can load at all.
+  `MAX_EXTENDS_DEPTH` files loads; one extra file yields the variant.
+  Discharge: focused nextest **3/3 passed** before and after the non-vacuity
+  fault. Red stage: a seeded fault that swallows loader errors, replacing
+  `load_config_file(path)?` with `.ok().flatten()`, fails the overrun test with
+  `expected ExtendsDepthExceeded, got Configuration file error ... not found`;
+  the fault was reverted and `config.rs` verified byte-identical. The accepted
+  boundary case proves the fixture can load at all.
 - Obligation `INV-GRAPH`: `cargo tree -i ortho_config`,
   `cargo tree -i figment`, and `cargo metadata`. Evidence: one registry source,
   no Git source, `0.12.0` for all three `ortho_*` packages.
@@ -532,7 +563,7 @@ pub type OrthoResult<T> = std::result::Result<T, Arc<OrthoError>>;
 pub enum OrthoError { File { path: PathBuf, source: Box<dyn Error + Send + Sync> }, /* ... */ }
 ```
 
-Authorised dependency change: `ortho_config` from `0.10.0` to `0.12.0`, which
+Authorized dependency change: `ortho_config` from `0.10.0` to `0.12.0`, which
 brings `ortho_config_macros` and `ortho_l10n` `0.12.0` transitively. No other
 manifest requirement may change.
 
