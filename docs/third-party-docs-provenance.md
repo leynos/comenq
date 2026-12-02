@@ -7,6 +7,91 @@ reviewed change rather than an unverifiable edit.
 These files are **copies**. Do not edit them. Local notes and migration records
 belong in this repository's own documents.
 
+## `ortho_config` v0.12.0 documentation refresh
+
+- Upstream repository: <https://github.com/leynos/ortho-config>
+- Tag: `v0.12.0`
+- Tag object: `33317381aeab22b4639aa1733658b1c23e2baa2a` (annotated)
+- Peeled commit: `00d273c3bf3fa0b8009195c67be354df907c4a41`
+- Retrieved: 2 December 2026
+
+The tag was resolved with `git ls-remote origin 'refs/tags/v0.12.0*'`, which
+reported both the annotated tag object and its peeled commit; both matched the
+identities in [issue #304][issue-304] exactly. The files below were copied from
+the peeled commit, not from `main`, `HEAD`, a development branch, or a rendered
+documentation site.
+
+The layout mirrors upstream beneath `docs/ortho-config/`, so every relative
+link resolves by the reader's path arithmetic and the copies stay byte-for-byte
+identical. The three authoritative documents named by issue #304 replace or add
+their upstream relative paths. The two ADR link targets are imported because
+the v0.11.0 and v0.12.0 migration guides link to them.
+
+### Imported and refreshed files
+
+| Upstream path                                                               | Destination in this repository                                                                | SHA-256                                                            |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `docs/users-guide.md`                                                       | `docs/ortho-config/docs/users-guide.md`                                                       | `cf9bfb6f8d1b51a6153cca43d1c3b11d1ce9078a62e1163e7d889772bd5e7eaf` |
+| `docs/v0-11-0-migration-guide.md`                                           | `docs/ortho-config/docs/v0-11-0-migration-guide.md`                                           | `b19d19d05c644829585e5e78f7972d7d68487ff35501695890ea4fddad5f98da` |
+| `docs/v0-12-0-migration-guide.md`                                           | `docs/ortho-config/docs/v0-12-0-migration-guide.md`                                           | `1df1d8a62835f0208af65ea88121fb4c6a8a2c174bfe1e8a679077a9d77447e1` |
+| `docs/adrs/adr-0016-dual-renderer-metadata-surface.md`                      | `docs/ortho-config/docs/adrs/adr-0016-dual-renderer-metadata-surface.md`                      | `9c1bb967122263055cd144ffe51debeeac3557dfb592cbd4d004fac39ba5038b` |
+| `docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `docs/ortho-config/docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `cecff9cb187ef9d06b660e672b7851f1cfe060279f821362c7a84f4c023f8d9e` |
+
+### Retained v0.10.0 link targets
+
+The refresh is deliberately limited to the issue's authoritative set and the
+new link targets its documents require. The following destinations still hold
+the bytes recorded under `## ortho_config v0.10.0` below, and every link from
+the refreshed documents to them still resolves: `README.md`, `CHANGELOG.md`,
+`ortho_l10n/README.md`,
+`docs/adrs/adr-0004-cargo-external-subcommand-entry-point.md`,
+`docs/cargo-orthohelp-api-guide.md`, `docs/cargo-orthohelp-design.md`,
+`docs/developers-guide.md`, the `examples/hello_world/README.md` landing page,
+and the historical v0.6.0, v0.7.0, v0.9.0 and v0.10.0 migration guides.
+Refreshing them would add unrelated review noise without changing any behaviour
+this repository uses. In particular, the refreshed users guide links
+`../CHANGELOG.md` and `../README.md`, which therefore describe v0.10.0; read
+them as historical copies, and read the v0.11.0 and v0.12.0 migration guides
+for the changes that follow.
+
+Following the same one-level boundary recorded for v0.10.0, the two imported
+ADRs link onward to `adr-0010-behavioural-metadata-attribute-surface.md`,
+`adr-0012-profile-selection-and-layering.md`,
+`adr-0026-profile-field-redaction.md`,
+`../execplans/7-2-2-dual-renderer-metadata.md` and `../design.md`, which are
+not part of this repository's corpus. Those deeper references are left in the
+same dangling state they occupy upstream; every link out of the three
+authoritative documents themselves resolves.
+
+### Relative-link mapping
+
+| Link written in the refreshed documents                                | Destination in this repository                                                                | Version held          |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------- |
+| `users-guide.md`                                                       | `docs/ortho-config/docs/users-guide.md`                                                       | v0.12.0               |
+| `v0-11-0-migration-guide.md`                                           | `docs/ortho-config/docs/v0-11-0-migration-guide.md`                                           | v0.12.0               |
+| `v0-12-0-migration-guide.md`                                           | `docs/ortho-config/docs/v0-12-0-migration-guide.md`                                           | v0.12.0               |
+| `adrs/adr-0016-dual-renderer-metadata-surface.md`                      | `docs/ortho-config/docs/adrs/adr-0016-dual-renderer-metadata-surface.md`                      | v0.12.0               |
+| `adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `docs/ortho-config/docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | v0.12.0               |
+| `adrs/adr-0004-cargo-external-subcommand-entry-point.md`               | `docs/ortho-config/docs/adrs/adr-0004-cargo-external-subcommand-entry-point.md`               | v0.10.0               |
+| `cargo-orthohelp-api-guide.md`                                         | `docs/ortho-config/docs/cargo-orthohelp-api-guide.md`                                         | v0.10.0               |
+| `cargo-orthohelp-design.md`                                            | `docs/ortho-config/docs/cargo-orthohelp-design.md`                                            | v0.10.0               |
+| `developers-guide.md`                                                  | `docs/ortho-config/docs/developers-guide.md`                                                  | v0.10.0               |
+| `../CHANGELOG.md`                                                      | `docs/ortho-config/CHANGELOG.md`                                                              | v0.10.0               |
+| `../README.md`                                                         | `docs/ortho-config/README.md`                                                                 | v0.10.0               |
+| `../ortho_l10n/README.md`                                              | `docs/ortho-config/ortho_l10n/README.md`                                                      | v0.10.0               |
+| `../examples/hello_world/`                                             | `docs/ortho-config/examples/hello_world/README.md`                                            | v0.10.0               |
+| `v0-10-0-migration-guide.md`                                           | `docs/ortho-config/docs/v0-10-0-migration-guide.md`                                           | historical, unchanged |
+| `v0-9-0-migration-guide.md`                                            | `docs/ortho-config/docs/v0-9-0-migration-guide.md`                                            | historical, unchanged |
+
+### Reproducing the refresh
+
+```sh
+git clone https://github.com/leynos/ortho-config.git /tmp/ortho-config
+git -C /tmp/ortho-config fetch --tags
+git -C /tmp/ortho-config rev-parse 'v0.12.0^{commit}'   # 00d273c3...
+git -C /tmp/ortho-config show 00d273c3:docs/users-guide.md | sha256sum
+```
+
 ## `ortho_config` v0.10.0
 
 - Upstream repository: <https://github.com/leynos/ortho-config>
@@ -243,3 +328,4 @@ git -C /tmp/ortho-config show 38812c56:examples/hello_world/README.md | sha256su
 ```
 
 [issue-237]: https://github.com/leynos/comenq/issues/237
+[issue-304]: https://github.com/leynos/comenq/issues/304
