@@ -37,6 +37,11 @@ the v0.11.0 and v0.12.0 migration guides link to them.
 | `docs/adrs/adr-0016-dual-renderer-metadata-surface.md`                      | `docs/ortho-config/docs/adrs/adr-0016-dual-renderer-metadata-surface.md`                      | `9c1bb967122263055cd144ffe51debeeac3557dfb592cbd4d004fac39ba5038b` |
 | `docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `docs/ortho-config/docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `cecff9cb187ef9d06b660e672b7851f1cfe060279f821362c7a84f4c023f8d9e` |
 | `docs/cargo-orthohelp-api-guide.md`                                         | `docs/ortho-config/docs/cargo-orthohelp-api-guide.md`                                         | `59ea64b14382df3b3eca1f1d741ff1d8de74f116a0f16300617cd7a72554a97f` |
+| `docs/adrs/adr-0010-behavioural-metadata-attribute-surface.md`              | `docs/ortho-config/docs/adrs/adr-0010-behavioural-metadata-attribute-surface.md`              | `6ffdded21163855b7cf65f37a640ec65a3793501b900163e4e4c3ac673a0d5af` |
+| `docs/adrs/adr-0012-profile-selection-and-layering.md`                      | `docs/ortho-config/docs/adrs/adr-0012-profile-selection-and-layering.md`                      | `5d4213796cb809a9ff0620ccbcec1b47f52a120d6c823bb371a0a9920aa1a0fa` |
+| `docs/adrs/adr-0026-profile-field-redaction.md`                             | `docs/ortho-config/docs/adrs/adr-0026-profile-field-redaction.md`                             | `40f314f193330c495a9ceb2ed58a9e9cc218baff1194957d61b212adffcceef2` |
+| `docs/design.md`                                                            | `docs/ortho-config/docs/design.md`                                                            | `f35a99877bed8875af7a7dd38af575f8dbe141b00f4ae3a1e736675c3120de7d` |
+| `docs/execplans/7-2-2-dual-renderer-metadata.md`                            | `docs/ortho-config/docs/execplans/7-2-2-dual-renderer-metadata.md`                            | `4e510bde6721da6f57d2a929cde35dcd0211b0971fc44736b5db409bf4a02cee` |
 
 ### Retained v0.10.0 link targets
 
@@ -58,14 +63,16 @@ particular, the refreshed users guide links `../CHANGELOG.md` and
 copies, and read the v0.11.0 and v0.12.0 migration guides for the changes that
 follow.
 
-Following the same one-level boundary recorded for v0.10.0, the two imported
-ADRs link onward to `adr-0010-behavioural-metadata-attribute-surface.md`,
-`adr-0012-profile-selection-and-layering.md`,
-`adr-0026-profile-field-redaction.md`,
-`../execplans/7-2-2-dual-renderer-metadata.md` and `../design.md`, which are
-not part of this repository's corpus. Those deeper references are left in the
-same dangling state they occupy upstream; every link out of the three
-authoritative documents themselves resolves.
+The two imported ADRs link directly to `adr-0010`, `adr-0012`, `adr-0026`,
+`../design.md` and `../execplans/7-2-2-dual-renderer-metadata.md`; all five are
+imported from the same commit, so every link out of the imported ADRs resolves.
+The boundary now stops at those five. Their own onward links, such as
+`adr-0005`, `adr-0030`, the 9-1-1 and 9-1-2 execplans, the RFCs and
+`roadmap.md`, are present at the pinned upstream commit but are not part of
+this corpus. This is the same second-level boundary the v0.10.0 record drew:
+the imported files are byte-for-byte upstream copies, and the links out of them
+remain unresolved here exactly as a reader would find in any partial mirror,
+not because upstream lacks the targets.
 
 ### Relative-link mapping
 
@@ -76,6 +83,11 @@ authoritative documents themselves resolves.
 | `v0-12-0-migration-guide.md`                                           | `docs/ortho-config/docs/v0-12-0-migration-guide.md`                                           | v0.12.0               |
 | `adrs/adr-0016-dual-renderer-metadata-surface.md`                      | `docs/ortho-config/docs/adrs/adr-0016-dual-renderer-metadata-surface.md`                      | v0.12.0               |
 | `adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `docs/ortho-config/docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | v0.12.0               |
+| `adrs/adr-0010-behavioural-metadata-attribute-surface.md`              | `docs/ortho-config/docs/adrs/adr-0010-behavioural-metadata-attribute-surface.md`              | v0.12.0               |
+| `adrs/adr-0012-profile-selection-and-layering.md`                      | `docs/ortho-config/docs/adrs/adr-0012-profile-selection-and-layering.md`                      | v0.12.0               |
+| `adrs/adr-0026-profile-field-redaction.md`                             | `docs/ortho-config/docs/adrs/adr-0026-profile-field-redaction.md`                             | v0.12.0               |
+| `../design.md`                                                         | `docs/ortho-config/docs/design.md`                                                            | v0.12.0               |
+| `../execplans/7-2-2-dual-renderer-metadata.md`                         | `docs/ortho-config/docs/execplans/7-2-2-dual-renderer-metadata.md`                            | v0.12.0               |
 | `adrs/adr-0004-cargo-external-subcommand-entry-point.md`               | `docs/ortho-config/docs/adrs/adr-0004-cargo-external-subcommand-entry-point.md`               | v0.10.0               |
 | `cargo-orthohelp-api-guide.md`                                         | `docs/ortho-config/docs/cargo-orthohelp-api-guide.md`                                         | v0.12.0               |
 | `cargo-orthohelp-design.md`                                            | `docs/ortho-config/docs/cargo-orthohelp-design.md`                                            | v0.10.0               |

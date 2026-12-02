@@ -16,11 +16,14 @@ Roadmap item: none. This work tracks issue #304.
 The daemon crate `comenqd` loads its runtime configuration through the published
 `ortho_config` crate, pinned at `0.10.0` in the workspace manifest. The
 published `0.12.0` release is available, and this change moves the workspace
-onto it while preserving every operator-visible behaviour: the same
-`/etc/comenqd/config.toml` path (or `--config`), the same `COMENQD_*`
-environment overlay, the same command-line overrides, the same token-rotation
-rules, the same diagnostics on standard error, and the same non-zero exit
-status for an unusable configuration.
+onto it while preserving the operator-visible configuration, CLI, token,
+diagnostic and exit-status contracts: the same `/etc/comenqd/config.toml` path
+(or `--config`), the same `COMENQD_*` environment overlay, the same
+command-line overrides, the same token-rotation rules, the same diagnostics on
+standard error, and the same non-zero exit status for an unusable
+configuration. One upstream behaviour change is accepted: v0.12.0 bounds a
+single `extends` chain at 64 files, so a longer chain that loaded under 0.10.0
+now fails and affected configurations must shorten it.
 
 The repository does not use the `OrthoConfig` derive. It hand-builds Figment
 layers: `crates/comenqd/src/config.rs` calls `ortho_config::load_config_file`,
@@ -51,6 +54,12 @@ Hard invariants that must hold throughout implementation.
 - **The configuration file stays mandatory.** An absent `--config` path (or
   `/etc/comenqd/config.toml`) is an error; the loader never falls back to
   defaults.
+- **The bounded `extends` chain is the one accepted behaviour change.** A
+  single chain may name at most `ortho_config::MAX_EXTENDS_DEPTH` (64) files,
+  counting the loaded file. A longer chain fails with
+  `OrthoError::ExtendsDepthExceeded`; an affected configuration must shorten
+  it. This exception is recorded rather than hidden, and the boundary tests pin
+  both sides.
 - **Token resolution stays byte-identical in behaviour.** Selection order is
   CLI `--github-token` > CLI `--github-token-file` > `github_token_files` pool
   > `github_token_file` > inline `github_token`; bounds, `${VAR}` expansion,
@@ -199,14 +208,25 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
       estimate. Log: `/tmp/coderabbit-1-<branch>.out`.
 - [x] (2026-12-02T03:30Z) Second CodeRabbit pass completed with **2 minor
       findings**. Finding 1 asked for the imported ADRs' five deeper link
-      targets; it is dispositioned under D6 as the documented one-level
-      boundary (about 4,240 lines of unrelated upstream design material).
-      Finding 2 was valid in effect: the retained v0.10.0 API guide showed
-      `AgentCommand` literals without the v0.12.0 `output` field. Fixed by
-      refreshing `docs/ortho-config/docs/cargo-orthohelp-api-guide.md` to
-      v0.12.0 (hash `59ea64b1…`), updating the provenance tables, and re-running
-      the Markdown gates; hashes re-verified. The review must be re-run for the
-      new head.
+      targets. The provenance's claim that they were dangling upstream was
+      wrong — they exist at the pinned commit — so, following D6, all five were
+      imported byte-for-byte and the boundary moved to their own onward links.
+      A trial gate run proved the five pass `markdownlint`, `check-fmt` and
+      `spelling` under the repository configuration. Finding 2 was valid in
+      effect: the retained v0.10.0 API guide showed `AgentCommand` literals
+      without the v0.12.0 `output` field. Fixed by refreshing
+      `docs/ortho-config/docs/cargo-orthohelp-api-guide.md` to v0.12.0 (hash
+      `59ea64b1…`). The provenance tables were updated and all six refreshed
+      hashes re-verified. The review must be re-run for the new head.
+- [x] (2026-12-02T03:40Z) Third CodeRabbit pass completed with **2 minor
+      findings**. The behaviour-preservation claim in this plan was too broad:
+      a 65-file `extends` chain loads under 0.10.0 and fails under 0.12.0, so
+      the Purpose and Constraints now name that exception and state that
+      affected configurations must shorten the chain. The second finding
+      repeated the ADR-link request with the correct observation that the
+      targets are not dangling upstream; the API-guide refresh is committed and
+      the five-target import is staged for the next commit. The review must be
+      re-run for the new head.
 - [ ] CodeRabbit re-review, finding disposition, readiness, and merge.
 - [ ] `EP-M4` complete: PR merged and post-merge checks verified.
 
@@ -236,6 +256,14 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
   plan recorded 498; the repository has grown since. Impact: the migrated
   inventory should be 595 if all three new tests pass and nothing else changes,
   with the same single local exclusion.
+- Observation: linting an upstream file from `/tmp` with `markdownlint-cli2`
+  does not use this repository's configuration. Evidence: the upstream
+  execplan's table rows were reported as 126-character MD013 violations from
+  `/tmp`, while the same bytes report zero issues once placed under
+  `docs/ortho-config/` and linted from the repository root, whose config sets
+  `tables: false`. Impact: the first link-target trial produced a false "cannot
+  import" signal; the real gate run cleared all five targets, so they were
+  imported.
 
 ## Decision log
 
@@ -266,16 +294,19 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
   rather than formatting or correcting them. Rationale: the provenance contract
   requires end-to-end hash verification and makes local notes the place for
   errata. Date/Author: 2026-12-02, migration agent.
-- D6. Decision: refresh `cargo-orthohelp-api-guide.md` to v0.12.0, and keep the
-  imported ADRs' five deeper link targets outside the corpus. Rationale: the
-  first CodeRabbit pass found that the retained v0.10.0 API guide shows
+- D6. Decision: refresh `cargo-orthohelp-api-guide.md` and import the five
+  direct link targets of the two imported ADRs (`adr-0010`, `adr-0012`,
+  `adr-0026`, `../design.md` and
+  `../execplans/7-2-2-dual-renderer-metadata.md`). Rationale: the first
+  CodeRabbit pass found that the retained v0.10.0 API guide shows
   `AgentCommand` literals without the new `output` field, which contradicts the
-  refreshed migration guide's instruction; the 227-line refresh is small,
-  lint-clean and directly related. The ADR targets total about 4,240 lines of
-  unrelated design and execution-plan material, and the provenance already
-  records the one-level boundary and the same upstream dangling state, so
-  importing them would widen the review without changing behaviour.
-  Date/Author: 2026-12-02, migration agent.
+  refreshed migration guide's instruction. The second pass correctly rejected
+  the provenance claim that the ADR targets were dangling upstream; they exist
+  at the pinned commit. A trial import showed all five pass the repository's
+  Markdown, formatting and spelling gates once linted with the repository
+  configuration, so importing them closes every link out of the imported ADRs.
+  The boundary now stops at those five; their own onward links are recorded as
+  the next-level boundary. Date/Author: 2026-12-02, migration agent.
 
 ## Outcomes & retrospective
 
