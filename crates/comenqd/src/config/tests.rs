@@ -2,6 +2,7 @@
 
 mod configuration;
 mod env_overrides;
+mod extends;
 mod precedence;
 mod token_file;
 mod token_pool;
