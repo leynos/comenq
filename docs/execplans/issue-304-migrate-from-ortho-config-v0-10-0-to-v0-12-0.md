@@ -179,7 +179,26 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
       `expected ExtendsDepthExceeded, got Configuration file error … not
       found`; the fault was reverted and `config.rs` verified byte-identical,
       then the focused run returned 3/3 again.
-- [ ] `EP-M4` Full gates, CodeRabbit review, draft PR, babysit to merge.
+- [x] (2026-12-02T02:30Z) `EP-M4` deterministic gates green at `812c431`.
+      `scrutineer` ran all ten gates sequentially with the tree verified clean
+      before, between and after: `fmt`, `check-fmt` (47 files unchanged),
+      `lint` (zero clippy warnings, Whitaker clean), `typecheck`, nextest
+      **595/595 passed, 1 profile skip** in 23 binaries, cucumber **11
+      features / 55 scenarios / 211 steps**, `markdownlint` (46 files, 0
+      issues), `spelling` (`typos.toml` current), `nixie`, and workflow
+      contracts (198 passed). The only local exclusion is the port-9000
+      metrics test. Logs are the branch-qualified files under `/tmp`.
+- [x] (2026-12-02T02:30Z) Pushed over SSH, confirmed the remote head equals
+      `812c43118674af65b9bbd4e6e7a79b06c4fa4955`, and opened draft PR **#305**
+      <https://github.com/leynos/comenq/pull/305> with `Closes #304` and the
+      session reference. Linked the PR to this Lody session.
+- [x] (2026-12-02T02:31Z) First `coderabbit review --agent --base origin/main`
+      attempt returned `rate_limit` (`waitTime` 2m7s). Per the task
+      instruction, the retry waits a random 45–90 minutes (`vsleep "${M}m"`,
+      chosen 60 minutes, target about 03:25Z) rather than the service's short
+      estimate. Log: `/tmp/coderabbit-1-<branch>.out`.
+- [ ] CodeRabbit review, finding disposition, readiness, and merge.
+- [ ] `EP-M4` complete: PR merged and post-merge checks verified.
 
 ## Surprises & discoveries
 
