@@ -36,23 +36,27 @@ the v0.11.0 and v0.12.0 migration guides link to them.
 | `docs/v0-12-0-migration-guide.md`                                           | `docs/ortho-config/docs/v0-12-0-migration-guide.md`                                           | `1df1d8a62835f0208af65ea88121fb4c6a8a2c174bfe1e8a679077a9d77447e1` |
 | `docs/adrs/adr-0016-dual-renderer-metadata-surface.md`                      | `docs/ortho-config/docs/adrs/adr-0016-dual-renderer-metadata-surface.md`                      | `9c1bb967122263055cd144ffe51debeeac3557dfb592cbd4d004fac39ba5038b` |
 | `docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `docs/ortho-config/docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `cecff9cb187ef9d06b660e672b7851f1cfe060279f821362c7a84f4c023f8d9e` |
+| `docs/cargo-orthohelp-api-guide.md`                                         | `docs/ortho-config/docs/cargo-orthohelp-api-guide.md`                                         | `59ea64b14382df3b3eca1f1d741ff1d8de74f116a0f16300617cd7a72554a97f` |
 
 ### Retained v0.10.0 link targets
 
 The refresh is deliberately limited to the issue's authoritative set and the
-new link targets its documents require. The following destinations still hold
-the bytes recorded under `## ortho_config v0.10.0` below, and every link from
-the refreshed documents to them still resolves: `README.md`, `CHANGELOG.md`,
-`ortho_l10n/README.md`,
+link targets its documents require. The `cargo-orthohelp-api-guide.md` copy is
+refreshed too, because the v0.12.0 migration guide's structured-output change
+would otherwise be contradicted by that guide's pre-0.12 `AgentCommand`
+literals, which omit the new `output` field. The following destinations still
+hold the bytes recorded under `## ortho_config v0.10.0` below, and every link
+from the refreshed documents to them still resolves: `README.md`,
+`CHANGELOG.md`, `ortho_l10n/README.md`,
 `docs/adrs/adr-0004-cargo-external-subcommand-entry-point.md`,
-`docs/cargo-orthohelp-api-guide.md`, `docs/cargo-orthohelp-design.md`,
-`docs/developers-guide.md`, the `examples/hello_world/README.md` landing page,
-and the historical v0.6.0, v0.7.0, v0.9.0 and v0.10.0 migration guides.
-Refreshing them would add unrelated review noise without changing any behaviour
-this repository uses. In particular, the refreshed users guide links
-`../CHANGELOG.md` and `../README.md`, which therefore describe v0.10.0; read
-them as historical copies, and read the v0.11.0 and v0.12.0 migration guides
-for the changes that follow.
+`docs/cargo-orthohelp-design.md`, `docs/developers-guide.md`, the
+`examples/hello_world/README.md` landing page, and the historical v0.6.0,
+v0.7.0, v0.9.0 and v0.10.0 migration guides. Refreshing them would add
+unrelated review noise without changing any behaviour this repository uses. In
+particular, the refreshed users guide links `../CHANGELOG.md` and
+`../README.md`, which therefore describe v0.10.0; read them as historical
+copies, and read the v0.11.0 and v0.12.0 migration guides for the changes that
+follow.
 
 Following the same one-level boundary recorded for v0.10.0, the two imported
 ADRs link onward to `adr-0010-behavioural-metadata-attribute-surface.md`,
@@ -73,7 +77,7 @@ authoritative documents themselves resolves.
 | `adrs/adr-0016-dual-renderer-metadata-surface.md`                      | `docs/ortho-config/docs/adrs/adr-0016-dual-renderer-metadata-surface.md`                      | v0.12.0               |
 | `adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | `docs/ortho-config/docs/adrs/adr-0029-windows-path-shapes-in-injected-working-directories.md` | v0.12.0               |
 | `adrs/adr-0004-cargo-external-subcommand-entry-point.md`               | `docs/ortho-config/docs/adrs/adr-0004-cargo-external-subcommand-entry-point.md`               | v0.10.0               |
-| `cargo-orthohelp-api-guide.md`                                         | `docs/ortho-config/docs/cargo-orthohelp-api-guide.md`                                         | v0.10.0               |
+| `cargo-orthohelp-api-guide.md`                                         | `docs/ortho-config/docs/cargo-orthohelp-api-guide.md`                                         | v0.12.0               |
 | `cargo-orthohelp-design.md`                                            | `docs/ortho-config/docs/cargo-orthohelp-design.md`                                            | v0.10.0               |
 | `developers-guide.md`                                                  | `docs/ortho-config/docs/developers-guide.md`                                                  | v0.10.0               |
 | `../CHANGELOG.md`                                                      | `docs/ortho-config/CHANGELOG.md`                                                              | v0.10.0               |

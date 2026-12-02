@@ -195,9 +195,19 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
 - [x] (2026-12-02T02:31Z) First `coderabbit review --agent --base origin/main`
       attempt returned `rate_limit` (`waitTime` 2m7s). Per the task
       instruction, the retry waits a random 45–90 minutes (`vsleep "${M}m"`,
-      chosen 60 minutes, target about 03:25Z) rather than the service's short
+      chosen 55 minutes, target 03:24:35Z) rather than the service's short
       estimate. Log: `/tmp/coderabbit-1-<branch>.out`.
-- [ ] CodeRabbit review, finding disposition, readiness, and merge.
+- [x] (2026-12-02T03:30Z) Second CodeRabbit pass completed with **2 minor
+      findings**. Finding 1 asked for the imported ADRs' five deeper link
+      targets; it is dispositioned under D6 as the documented one-level
+      boundary (about 4,240 lines of unrelated upstream design material).
+      Finding 2 was valid in effect: the retained v0.10.0 API guide showed
+      `AgentCommand` literals without the v0.12.0 `output` field. Fixed by
+      refreshing `docs/ortho-config/docs/cargo-orthohelp-api-guide.md` to
+      v0.12.0 (hash `59ea64b1…`), updating the provenance tables, and re-running
+      the Markdown gates; hashes re-verified. The review must be re-run for the
+      new head.
+- [ ] CodeRabbit re-review, finding disposition, readiness, and merge.
 - [ ] `EP-M4` complete: PR merged and post-merge checks verified.
 
 ## Surprises & discoveries
@@ -256,6 +266,16 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
   rather than formatting or correcting them. Rationale: the provenance contract
   requires end-to-end hash verification and makes local notes the place for
   errata. Date/Author: 2026-12-02, migration agent.
+- D6. Decision: refresh `cargo-orthohelp-api-guide.md` to v0.12.0, and keep the
+  imported ADRs' five deeper link targets outside the corpus. Rationale: the
+  first CodeRabbit pass found that the retained v0.10.0 API guide shows
+  `AgentCommand` literals without the new `output` field, which contradicts the
+  refreshed migration guide's instruction; the 227-line refresh is small,
+  lint-clean and directly related. The ADR targets total about 4,240 lines of
+  unrelated design and execution-plan material, and the provenance already
+  records the one-level boundary and the same upstream dangling state, so
+  importing them would widen the review without changing behaviour.
+  Date/Author: 2026-12-02, migration agent.
 
 ## Outcomes & retrospective
 
