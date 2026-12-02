@@ -372,6 +372,14 @@ byte-identical at both commits).
   the consumer-alignment list as historical; profile field redaction is
   available in v0.12.0.
 
+- `docs/ortho-config/docs/v0-12-0-migration-guide.md` line 307 links
+  `users-guide.md#keep-profile-values-out-of-generated-documentation` as the
+  "profile metadata example" for attaching a public list of profile names. The
+  linked section documents field redaction, not the profile-name catalogue.
+  Read that reference as the developers guide's `with_available_names(names)`
+  documentation at `docs/ortho-config/docs/developers-guide.md` line 2247. The
+  redaction link in the same guide at line 352 is accurate.
+
 No file above was edited. Each entry names a defect in an imported upstream
 copy, preserved rather than rewritten, so every recorded SHA-256 above remains
 valid. The `design.md` import resolves the earlier ADR-0014 anchor erratum: the

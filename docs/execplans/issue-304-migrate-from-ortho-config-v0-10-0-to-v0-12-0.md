@@ -271,6 +271,11 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
       subprocess-cleanup guarantee does not cover a descendant that creates its
       own session. Both are recorded under D10 in the provenance. No code or
       test changes; the Markdown gates must be re-run for the final head.
+- [x] (2026-12-02T07:55Z) Eighth CodeRabbit pass completed with **1 minor
+      finding**: the v0.12.0 migration guide's profile-name link points at the
+      redaction section, not the `with_available_names` catalogue. Recorded
+      under D11 in the provenance. No code or test changes; the Markdown gates
+      must be re-run for the final head.
 - [ ] CodeRabbit re-review, finding disposition, readiness, and merge.
 - [ ] `EP-M4` complete: PR merged and post-merge checks verified.
 
@@ -400,6 +405,13 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
   its own session. Both are defects in byte-for-byte upstream text; the
   provenance records the corrected reading and the safe usage. Date/Author:
   2026-12-02, migration agent.
+- D11. Decision: record the profile-name link erratum rather than edit the
+  migration guide. Rationale: the eighth CodeRabbit pass found that
+  `v0-12-0-migration-guide.md` line 307 points at the redaction section for
+  attaching a list of profile names; the correct reference is the developers
+  guide's `with_available_names(names)` documentation at line 2247. The
+  vendored copy stays byte-for-byte and the provenance records the correction.
+  Date/Author: 2026-12-02, migration agent.
 
 ## Outcomes & retrospective
 
