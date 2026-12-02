@@ -35,7 +35,8 @@ ______________________________________________________________________
 
 ## Quick start
 
-From an empty Rust binary to a layered CLI takes one derive and one call.
+Start in a Rust binary project. If you need one, run `cargo new hello-config`
+and open the new directory. The published crate supports Rust 1.89 and later.
 
 ### Installation
 
@@ -44,7 +45,7 @@ Add OrthoConfig and Serde to `Cargo.toml`:
 <!-- tested-example: readme-install -->
 ```toml
 [dependencies]
-ortho_config = "0.10.0"
+ortho_config = "0.12.0"
 serde = { version = "1.0", features = ["derive"] }
 ```
 
@@ -53,7 +54,7 @@ code needs, so these two dependencies are enough to start.
 
 ### Basic usage
 
-Define the settings your application needs and call `load()`:
+Replace `src/main.rs` with this small example:
 
 <!-- tested-example: readme-main -->
 ```rust
@@ -86,9 +87,8 @@ $ cargo run -- --host 0.0.0.0 --port 3000
 Listening on 0.0.0.0:3000
 ```
 
-That is the whole integration. Your application can grow into files,
-subcommands, localization, and generated help when it needs them; it does not
-have to start there.
+The program prints the merged settings. The same values can also come from a
+TOML file when you are ready to share settings between runs.
 
 ### Where to go next
 
@@ -143,9 +143,8 @@ ______________________________________________________________________
   second settings model.
 - **Hermetic testing:** inject environment variables and discovery inputs
   through `MapEnv`, so tests never mutate the process environment.
-- **Cargo external subcommands:** wrap a hand-built `clap::Command` with
-  `ortho_config::cargo::external_subcommand` for Cargo's injected subcommand
-  argument; see the [user's guide][cargo-external-subcommands].
+- **Cargo external subcommands:** use a [hand-built or derive-based
+  parser][cargo-external-subcommands] with Cargo’s injected subcommand token.
 - **Documentation from code:** generate man pages, Windows PowerShell help,
   human documentation, and compact agent context with `cargo-orthohelp`.
 - **Agent-native contracts:** declare whether a command prompts or mutates
@@ -155,25 +154,109 @@ ______________________________________________________________________
 
 ______________________________________________________________________
 
-## Now and next
+## Cargo subcommands
 
-**Now:** the configuration foundation is in place, from layered loading and
-file inheritance to subcommands, Fluent localization, generated help, recursive
-command metadata, and compact agent context. Version 0.10.0 adds named profile
-overlays, stacked configuration scopes, injected environment sources for
-hermetic loading, explicit `--flag=false` overrides, behaviour metadata for
-agents, and an opt-in agent-native policy report.
+Cargo runs `cargo <name> [OPTIONS]` by finding a `cargo-<name>` executable and
+passing `<name>` as the first argument after the executable path. A parser that
+models only `cargo-demo [OPTIONS]` rejects that token.
 
-**Next:** make agent-driven CLIs harder to misunderstand and safer to operate.
-Skill manifests will be checked against the real command tree, while opt-in
-policy flags inconsistent vocabulary, missing machine-readable results, unsafe
-mutation surfaces, and unbounded list commands. `cargo-orthohelp` will dogfood
-those contracts with structured results, actionable errors, and atomic output;
-later metadata will describe delivery targets and long-running jobs, so agents
-can reuse predictable workflows instead of inventing integration glue.
+Name the installed binary `cargo-demo` and add the derive wrapper:
 
-See the [completed v0.8.0 roadmap][archived-roadmap] for the foundation and the
-[active roadmap][roadmap] for the detailed sequence.
+<!-- tested-example: readme-cargo-derive-dependencies -->
+```toml
+[package]
+name = "cargo-demo"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ortho_config = "0.12.0"
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+```
+
+<!-- tested-example: readme-cargo-derive-subcommand -->
+```rust
+use clap::{Args, Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "cargo", bin_name = "cargo-demo")]
+struct Cli {
+    #[command(subcommand)]
+    command: CargoSubcommand,
+}
+
+#[derive(Subcommand)]
+enum CargoSubcommand {
+    Demo(DemoArgs),
+}
+
+#[derive(Args)]
+struct DemoArgs {
+    /// Print additional diagnostics.
+    #[arg(long)]
+    verbose: bool,
+}
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .without_time()
+        .with_ansi(false)
+        .with_target(false)
+        .with_writer(std::io::stderr)
+        .init();
+
+    let cli = Cli::parse();
+    match cli.command {
+        CargoSubcommand::Demo(args) => {
+            tracing::debug!(verbose = args.verbose, "Cargo subcommand accepted");
+            // Hand `args` to the rest of the application.
+        }
+    }
+}
+```
+
+`name = "cargo"` describes the synthetic parent, and `bin_name = "cargo-demo"`
+names the installed binary, so help renders `Usage: cargo-demo <COMMAND>` and
+`Usage: cargo-demo demo [OPTIONS]`. The wrapper accepts both
+`cargo demo --verbose` and `cargo-demo demo --verbose`; a flat
+`cargo-demo --verbose` fails because the subcommand is required. Matching
+`Cli.command` yields `DemoArgs`, which the rest of the application consumes.
+
+Install the example with `cargo install --path .`. Cargo installs binaries into
+the `bin` directory of its install root, which is `~/.cargo/bin` by default and
+`$CARGO_INSTALL_ROOT/bin` when that variable is set. That directory must be on
+`PATH` for `cargo demo` to find `cargo-demo`. The package name, `bin_name`, and
+the `Demo` variant must agree: `cargo demo` looks for `cargo-demo` and passes
+`demo` as `argv[1]`.
+
+This is entry-point structure only: it does not change `OrthoConfig`'s merge
+precedence or add a second configuration-loading pathway. To load and merge
+configuration for the selected command, extend the options struct with `Parser`,
+`Deserialize`, `Serialize`, `Default`, and `OrthoConfig` derives, then call
+`load_and_merge_with_matches` on the parsed value with the inner `ArgMatches`;
+[Load configuration for the selected command][guide-cargo-merge] shows the
+complete adaptation. The [user's guide][cargo-external-subcommands] explains
+the help strings, tracing, and the hand-built `clap::Command` helper.
+
+______________________________________________________________________
+
+## What’s new in v0.12.0
+
+Derived loaders can report several missing settings together and show where to
+supply each one. Nested environment variables can set sibling keys under the
+same configuration object. If you publish command documentation, you can
+describe structured output, protect profile field values in generated
+artefacts, and validate a skill manifest against your commands. Agent-context
+summaries now follow the requested locale when a matching catalogue is
+available.
+
+[Upgrading from v0.11.0][migration-guide-v0-12]? Check the migration guide for
+changes that affect environment keys, error handling, and generated
+documentation.
 
 ______________________________________________________________________
 
@@ -181,6 +264,10 @@ ______________________________________________________________________
 
 - [User's guide][users-guide] — build a real CLI one practical task at a time,
   with worked examples.
+- [v0.12.0 migration guide][migration-guide-v0-12] — check compatibility and
+  adopt new capabilities when you upgrade from v0.11.0.
+- [v0.11.0 migration guide][migration-guide-v0-11] — upgrade from v0.10.0,
+  including renderer metadata and test changes.
 - [v0.10.0 migration guide][migration-guide-v0-10] — upgrade from v0.9.0; most
   applications need no code changes, and the guide says which ones do.
 - [v0.9.0 migration guide][migration-guide] — upgrade from v0.8.0, separating
@@ -212,7 +299,6 @@ less of a chore? Contributions are welcome. Start with the
 [developer's guide][developers-guide] and the repository's
 [contributor guidance][contributor-guidance].
 
-[archived-roadmap]: https://github.com/leynos/ortho-config/blob/main/docs/archive/v0-8-0-roadmap.md
 [cargo-external-subcommands]: https://github.com/leynos/ortho-config/blob/main/docs/users-guide.md#cargo-external-subcommand-entry-points
 [changelog]: https://github.com/leynos/ortho-config/blob/main/CHANGELOG.md
 [contributor-guidance]: https://github.com/leynos/ortho-config/blob/main/AGENTS.md
@@ -231,6 +317,9 @@ less of a chore? Contributions are welcome. Start with the
 [licence]: https://github.com/leynos/ortho-config/blob/main/LICENSE
 [migration-guide]: https://github.com/leynos/ortho-config/blob/main/docs/v0-9-0-migration-guide.md
 [migration-guide-v0-10]: https://github.com/leynos/ortho-config/blob/main/docs/v0-10-0-migration-guide.md
+[migration-guide-v0-12]: https://github.com/leynos/ortho-config/blob/main/docs/v0-12-0-migration-guide.md
+[migration-guide-v0-11]: https://github.com/leynos/ortho-config/blob/main/docs/v0-11-0-migration-guide.md
 [package]: https://crates.io/crates/ortho_config
 [roadmap]: https://github.com/leynos/ortho-config/blob/main/docs/roadmap.md
 [users-guide]: https://github.com/leynos/ortho-config/blob/main/docs/users-guide.md
+[guide-cargo-merge]: https://github.com/leynos/ortho-config/blob/main/docs/users-guide.md#load-configuration-for-the-selected-command

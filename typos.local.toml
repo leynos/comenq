@@ -29,6 +29,11 @@ ignore = [
   # code spans, which the single-backtick mask above does not cover. The name
   # is correct; pin the exact upstream line rather than accepting the word.
   '(?m)^  the `` `install-mold` `` and `` `mold` `` phrases, and drops the broad$',
+  # The imported v0.12.0 developers guide uses the hyphenated compounds
+  # "mis-typed" and "mis-split"; the dictionary reads the prefix as a typo.
+  # Pin the exact lines rather than accepting the bare fragment "mis".
+  '(?m)^mis-typed literal, a blank class meaning, a malformed class name, and a$',
+  '(?m)^because a mis-split device or a skipped line both read as "nothing holds this$',
 ]
 
 [files]

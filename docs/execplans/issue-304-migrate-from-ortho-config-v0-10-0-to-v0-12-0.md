@@ -235,6 +235,18 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
       `typos.local.toml` and committing the regenerated `typos.toml`; the local
       spelling gate now passes with the file tracked. The release builds had
       already passed on that head.
+- [x] (2026-12-02T04:33Z) CI `build-test` and Release Dry Run passed on
+      `144aad4`, the spelling-fixed head.
+- [x] (2026-12-02T05:15Z) Fourth CodeRabbit pass completed with **2 minor
+      findings**. Finding 1: the refreshed users guide points struct-literal
+      users at `../CHANGELOG.md`, but the retained v0.10.0 changelog predates
+      the `renderer` field. Finding 2: the users guide's
+      `developers-guide.md#development-build-standard` anchor does not exist in
+      the retained v0.10.0 guide. Fixed under D7 by refreshing the six changed
+      direct link targets; two exact-line spelling exceptions cover `mis-typed`
+      and `mis-split`, and the provenance errata were updated, including
+      removal of the now-resolved ADR-0014 `design.md` anchor erratum. The new
+      head needs its own gates, CI and review.
 - [ ] CodeRabbit re-review, finding disposition, readiness, and merge.
 - [ ] `EP-M4` complete: PR merged and post-merge checks verified.
 
@@ -324,6 +336,17 @@ file and the byte-for-byte vendored upstream documents. The comparison base is
   configuration, so importing them closes every link out of the imported ADRs.
   The boundary now stops at those five; their own onward links are recorded as
   the next-level boundary. Date/Author: 2026-12-02, migration agent.
+- D7. Decision: complete the direct-link-target refresh to v0.12.0 rather than
+  record two more retained-copy errata. `README.md`, `CHANGELOG.md`,
+  `ortho_l10n/README.md`, `adr-0004`, `cargo-orthohelp-design.md` and
+  `developers-guide.md` now hold the v0.12.0 bytes. Rationale: the fourth
+  CodeRabbit pass found a stale changelog reference for the `renderer` field
+  and a broken `development-build-standard` anchor in the retained v0.10.0
+  copies; refreshing the targets fixes both, makes the corpus internally
+  consistent, and ends the repeated findings about mixed versions. Two exact
+  full-line spelling exceptions cover the hyphenated compounds `mis-typed` and
+  `mis-split`. The `design.md` import also resolves the earlier ADR-0014 anchor
+  erratum, which was removed. Date/Author: 2026-12-02, migration agent.
 
 ## Outcomes & retrospective
 

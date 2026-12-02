@@ -187,6 +187,8 @@ pub struct DocMetadata {
     pub subcommands: Vec<DocMetadata>, // recursively the same schema
     pub windows: Option<WindowsMetadata>, // Windows-only generator hints
     pub behaviour: Option<BehaviourMetadata>, // declared execution behaviour
+    pub renderer: Option<RendererMetadata>, // declared human/machine rendering
+    pub output: Option<OutputMetadata>, // declared structured-output capability
 }
 ```
 
@@ -227,6 +229,30 @@ Every identifier in `HeadingIds` resolves against the library heading catalogue
 described in §4.2. A consumer that ships no Fluent catalogue of its own still
 renders complete headings; a consumer that ships one overrides only the
 headings it cares about.
+
+`renderer` is absent when the command declares no `renderer(...)` group. It is
+an `Option` rather than a defaulted struct because absence and "declared to be
+unsupported" are different claims, and the tool must not turn an undeclared
+command into a reassuring one. The block holds independent `human` and
+`machine` records covering support, TTY sensitivity, closed-stdin behaviour,
+colour, emoji, progress, pager, width (a tagged `terminal`/`unbounded`/`fixed`
+object), accessibility, plain-output availability, the stdout and stderr
+content categories, and the localization classification of named output fields.
+Renderer data contains no translatable text, so localization copies it verbatim
+into each per-locale artefact; a localizer must never alter it. See
+[ADR-0016](adrs/adr-0016-dual-renderer-metadata-surface.md) for the vocabulary
+and the reason each meaning is declared rather than inferred.
+
+`output` is absent unless the command declares an `output(...)` group, and its
+absence is deliberate: a defaulted `supports_json` of `false` would report a
+refusal the author never made. A present block holds `supports_json`, `stdout`
+(`data`, `path`, `summary`, or `none`), `stderr_diagnostics`, and an ordered
+`exit_classes` list of stable `name`/`meaning` pairs. Every undeclared member
+is omitted, and an empty class list is omitted, so an empty block serializes as
+`{}` and claims nothing. The block contains no translatable text and is copied
+verbatim into each per-locale artefact. Numeric exit codes and stream framing
+remain roadmap 7.2.5 and 7.2.4 work. See
+[ADR-0023](adrs/adr-0023-explicit-structured-output-declarations.md).
 
 ### 2.2 Field-level metadata
 
@@ -306,6 +332,65 @@ follow:
 Adding `positional` is an additive optional field: it bumps the IR minor
 version and leaves existing `ir`, `man`, and `ps` output unchanged for command
 surfaces that use only flags.
+
+#### 2.2.1 Profile field disclosure
+
+A field may carry `profile_field: Option<ProfileFieldExposure>`, with the
+`snake_case` labels `secret` and `reference_only`. The disclosure policy has a
+single owner in `ortho_config::docs`: `DocMetadata::redacted_for_output`
+removes protected defaults, field examples, CLI possible values, and nested
+enum members, and removes every command-level example when any field in the
+tree is protected. A boundary that returns several documents at once — the
+derived `OrthoConfigSubcommandDocs` selector returns one node per enum variant
+— uses `DocMetadata::redacted_group_for_output`, which applies the
+command-example rule across the group so a protected field in one member
+suppresses every member's command examples. The group form scans members only
+until it finds a protected field, but then projects every member, so a member a
+child boundary already projected is traversed again; only the group-wide
+command-example decision makes that pass necessary, and it is why a clean
+member's examples can still disappear. `cargo-orthohelp` does not implement or
+vary that policy. Its schema module re-exports the `ortho_config::docs` types,
+its pipeline projects deserialized IR before rendering, its bridge projects
+before writing IR JSON, and its agent-context adapter projects at its public
+boundary and derives protected-field records from the projected tree.
+
+`ir::localize_doc` is a public boundary in its own right, because a library
+caller may hand it unprojected metadata. It projects its argument once, before
+localizing, and recurses through a private function so that no nested call
+re-projects a subtree: the command-example rule is decided from the whole
+document, and a subtree-local decision would differ from it. The pipeline's own
+earlier projection is idempotent, so the two applications agree. The cache
+identity adds the `profile-redaction-v1` salt so artefacts produced under a
+different policy are never reused. The contract and its rationale are recorded
+in [ADR-0026](adrs/adr-0026-profile-field-redaction.md).
+
+The wire additions are additive. `FieldMetadata::profile_field` is an optional
+label, omitted when absent, and an unknown label fails deserialization rather
+than degrading to an ordinary field, so legacy IR reads as ordinary metadata.
+When the documentation declares profiles support, agent context carries one
+record per protected field in `profiles.redaction[]`: `command_path`,
+`field_name`, the optional file `key_path`, and `exposure`. Records are sorted
+by identity and a duplicate `(command_path, field_name)` is rejected rather
+than resolved. A document without that declaration yields an unsupported
+declaration with no records, because the bridge returns before collecting them;
+values are still projected either way, since projection happens before the
+declaration is built.
+
+The boundary is structural, not textual. Help identifiers, descriptions, custom
+type names, links, and notes are published verbatim, so an author who writes a
+secret into prose defeats the policy, and no renderer offers a badge or an
+override. What survives is the public descriptor: an agent can still name the
+setting it must not echo.
+
+Formal evidence covers the projection's semantics, not the binary. A Verus
+model in `verus/profile_redaction.rs` mirrors the production slots and proves
+noninterference and projection integrity over an unbounded parent-before-child
+encoding of the command tree. Verus cannot reason about `String`, `Vec`, or
+serde attributes, so the model is a specification rather than generated code,
+and the correspondence is supported by bounded evidence: the differential
+property tests in `ortho_config/src/docs/profile_redaction/` together with the
+golden and contract suites in `cargo-orthohelp/tests/`. It is not verified, and
+the developers' guide records that residual boundary.
 
 ### 2.3 Value typing and defaults
 
@@ -482,7 +567,12 @@ variant vocabulary:
 
 - **Single-field tuple variants** (`Run(RunArgs)`) delegate to the inner
   argument struct's `OrthoConfigDocs` implementation, override `app_name` with
-  the clap command label, and regenerate `about_id`.
+  the clap command label, and regenerate `about_id`. That child implementation
+  may be handwritten, so the derived selector is a disclosure boundary in its
+  own right: it projects the whole group of nodes it returns with
+  `DocMetadata::redacted_group_for_output`, deciding the command-example rule
+  once over the group rather than trusting each member. See
+  [ADR-0026](adrs/adr-0026-profile-field-redaction.md).
 - **Unit variants** (`Start`, `Stop`, `Status`) emit a minimal `DocMetadata`
   node: command label, generated `about_id`, default heading identifiers, and
   empty `fields` and `subcommands`. A service or daemon CLI is built from
@@ -521,6 +611,19 @@ Namespace: `#[ortho_config(…)]`. Selected keys:
 - Windows (optional, generator hints):
   `windows(module_name = "…", include_common_parameters = true,`
   `split_subcommands = false)`.
+- Rendering (optional, per command): a sibling
+  `renderer(human(…), machine(…))` group. Each record accepts `supported`,
+  `tty`, `closed_stdin`, `colour`, `emoji`, `progress`, `pager`, `width`,
+  `accessibility`, `plain`, `stdout`, `stderr`, and repeated
+  `field("…", localization = "localized|non_localized")` entries. Values are
+  checked against a closed vocabulary at macro time, so a typo is a compile
+  error rather than a silently absent claim.
+- Structured output (optional, per command): a sibling `output(…)` group
+  accepting `supports_json`, `stdout`, `stderr_diagnostics`, and repeated
+  `exit_class(name = "…", meaning = "…")` entries. Class names must match
+  `[a-z][a-z0-9_]*` and be unique within a command; meanings are nonblank and
+  carried verbatim. See
+  [ADR-0023](adrs/adr-0023-explicit-structured-output-declarations.md).
 
 ### 3.3 Diagnostics
 
@@ -654,9 +757,9 @@ resources through language-only matching.
 The catalogue is not yet in `ortho_l10n/locales/en-US/messages.ftl`. That
 resource holds the compatibility copy for the legacy CLI, Clap error, and
 profile-error paths; the heading strings are still the hardcoded table in
-`cargo-orthohelp/src/ir.rs` described below. The ownership statement above is
-the intended end state of the move, which this design's §4.2 layout is the
-first step towards.
+`cargo-orthohelp/src/ir/resolvers.rs` described below. The ownership statement
+above is the intended end state of the move, which this design's §4.2 layout is
+the first step towards.
 
 The catalogue is the fallback of record. `cargo-orthohelp` currently carries a
 hardcoded English table for the standard heading identifiers, which keeps raw
@@ -756,6 +859,25 @@ including `<out>/agent-context.json` for `agent-context` and `all`. A deny-mode
 finding is reported before the command fails, so generator artefacts are not
 created. Other formats do not emit JSON to stdout.
 
+#### 6.1.1 Process exit classes
+
+Normal completion uses three process statuses. The CLI integration tests pin
+each number rather than asserting only success or failure, so a collapse of two
+classes into one fails a named test.
+
+| Status | Class     | Source                                                                                                                 |
+| ------ | --------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 0      | `success` | The requested work finished, including `--help` and `--version`.                                                       |
+| 1      | `failure` | A propagated `OrthohelpError`: metadata, bridge build or execution, IR parsing, serialization, I/O, and policy denial. |
+| 2      | `usage`   | Clap's argument and dispatch rejection, whose code `exit_for_clap_error` preserves.                                    |
+
+A policy denial shares status 1 with generic failures, so `summary.deny` in the
+retained and streamed report is the authoritative continuous-integration
+signal; the report is written before the error is returned. Signals, forced
+termination, and launcher failures are outside the contract. These are process
+facts rather than new diagnostic fields: numeric exit-code metadata for target
+commands remains roadmap 7.2.5, and JSON stream framing remains 7.2.4.
+
 `Cargo.toml` defaults:
 
 ```toml
@@ -771,20 +893,57 @@ split_subcommands_into_functions = false
 help_info_uri = "https://example.com/help/MyApp"
 ```
 
+#### 6.1.2 `root_type` grammar
+
+`root_type` is spliced into the generated bridge source, so both the
+`--root-type` flag and `package.metadata.ortho_config.root_type` must parse as
+a restricted Rust type path before generation:
+
+```plaintext
+root_type  = segment, { "::", segment } ;
+segment    = Rust identifier ;
+```
+
+The accepted forms are a bare type name (`AppConfig`), a package-relative path
+(`crate::AppConfig`), and a fully qualified path (`my_app::AppConfig`). A bare
+name and a leading `crate` segment are both rewritten to the selected package's
+crate name, because the bridge is a separate crate. Qualification is decided
+from the parsed segments, so spacing variants such as `crate :: AppConfig` and
+a leading space qualify identically. The parsed path is rendered from its
+syntax tree, and that rendered value is what the cache key and the generated
+source receive.
+
+Generics and parenthesized path arguments (`Config<T>`, `Fn(A) -> B`), tuples
+(`(A, B)`), references (`&Config`), qualified self types
+(`<Config as Trait>::Assoc`), global paths (`::my_app::Config`), paths starting
+with `self`, `super`, or `Self`, `crate`, `self`, `super`, or `Self` in any
+later segment, a bare `crate`, and any statement- or expression-shaped input
+are rejected with an `InvalidRootType` diagnostic. Parsing rather than pattern
+matching is essential: the value must never reach the generated source as text
+the caller controls.
+
+The grammar, its rejections, and the canonical renderer live in
+`cargo-orthohelp/src/root_type.rs`. `metadata::select_package` is the only
+caller: it merges the CLI flag and package metadata into one candidate, calls
+`root_type::parse_root_type`, and passes the rendered value to the cache key
+and the bridge. Other modules must consume that rendered value rather than
+re-parsing or re-qualifying the caller's text.
+
 ### 6.2 Pipeline
 
 1. Discover the package with `cargo metadata`.
 2. Determine the root type from CLI or metadata. If missing, emit an error
-   with remediation guidance.
+   with remediation guidance. Parse the value as the restricted type path in
+   §6.1.2 and reject any other form before generating source.
 3. Select the ephemeral bridge's IR cache entry under
    `target/orthohelp/<hash>/`, then create invocation-private bridge inputs:
    - Dependencies: `user_crate`, `ortho_config`.
    - `main.rs` invokes
      `<root_type as OrthoConfigDocs>::get_doc_metadata()` and serializes the
      IR JSON to stdout.
-   - `cargo-orthohelp` keeps a local copy of the IR schema (mirroring
-     `ortho_config::docs`) so publish checks can build against the latest
-     crates.io release while the workspace evolves.
+   - `cargo-orthohelp`'s schema module re-exports `ortho_config::docs`
+     rather than mirroring it, so the tool and the derive cannot drift, and
+     one redaction projection covers both.
    - The generated manifest, source, copied workspace `Cargo.lock` when
      present, and executable snapshot live in an invocation-owned temporary
      directory beneath the stable IR cache entry.
@@ -798,21 +957,39 @@ help_info_uri = "https://example.com/help/MyApp"
 ### 6.3 Caching
 
 Cache IR at `target/orthohelp/<hash>/ir.json` keyed by the crate fingerprint,
-macro version, tool version, and the workspace `Cargo.lock` hash (when present).
-`--cache` reuses it when valid; `--no-build` trusts the existing IR.
+the root type, the tool version, the IR schema version, and the workspace
+`Cargo.lock` hash (when present). A macro-version change is not a direct input;
+it can affect the key only indirectly, through the `Cargo.lock` hash. The
+directory name is `v1-` followed by 32 lowercase hexadecimal digits from the
+leading 16 bytes of the SHA-256 digest. The prefix versions the key encoding;
+changing it creates a fresh cache namespace. `--cache` reuses an entry when
+valid; `--no-build` trusts the existing IR.
 
 Crate fingerprints hash `Cargo.toml`, `build.rs` (when present), `src/`, and
 `locales/` so changes to configuration schemas or translations invalidate the
-cache.
+cache. The identity also hashes the disclosure-policy salt
+`profile-redaction-v1`; see §2.2.1.
 
-Digests are SHA-256 and are rendered as 64 lowercase hexadecimal digits by the
-crate-internal `cargo-orthohelp/src/hex.rs` helper. `sha2` 0.11 returns
+Publishing a newly generated IR compares it with the existing entry before
+replacing the file, so identical content keeps its modification time. The
+comparison is bounded by the new payload's length: the entry's size is checked
+through metadata first, and its body is then read through a limit of one byte
+beyond that length. An entry whose metadata length differs from the new
+payload's length is therefore never read into memory; a same-length entry with
+different content is read, but never beyond that bound. An entry that is not a
+regular file is reported as a read failure instead of being treated as a
+harmless mismatch and overwritten. On Unix the entry is opened with
+`O_NONBLOCK`, so a FIFO at the cache path is rejected rather than stalling the
+build in an open that waits for a writer.
+
+Digests are SHA-256 and the crate-internal `cargo-orthohelp/src/hex.rs` helper
+renders full digests as 64 lowercase hexadecimal digits. `sha2` 0.11 returns
 `hybrid_array::Array<u8, _>` from `finalize`, and that type does not implement
 `core::fmt::LowerHex`, so the previous `{:x}` formatting no longer compiles.
-The helper keeps the rendered form byte-for-byte identical to the earlier
-output, so existing cache directories remain addressable. See the
-digest-rendering section of [developers' guide](developers-guide.md) for the
-helper's re-use policy.
+The helper keeps full-digest rendering byte-for-byte identical to the earlier
+output. `CacheKey::hash` uses a 16-byte prefix and adds the `v1-` directory
+format tag described above. See the digest-rendering section of
+[developers' guide](developers-guide.md) for the helper's re-use policy.
 
 ### 6.3.1 Agent-context pipeline additions
 
@@ -823,17 +1000,18 @@ documentation-oriented metadata into the compact contract described in
 - preserve schema versioning separately from `DocMetadata.ir_version`, which
   remains the compatibility marker for human documentation IR;
 - include populated command trees rather than only top-level fields;
-- drop localized long prose while allowing a concise en-US command summary
-  for command selection;
+- drop localized long prose while allowing a concise command summary selected
+  from an ordered locale candidate list (§6.3.1.1);
 - include canonical flags, value types, enum values, defaults, and required
   inputs;
 - include command semantics such as interaction mode, mutation boundaries,
   pagination, async job metadata, profile support, delivery support, feedback
   support, and output contracts when declared;
-- include renderer metadata, JSON mode stream contracts, exit-code taxonomy
-  metadata, skill manifest links, capability/provenance metadata, profile
+- include renderer metadata, declared structured-output capability and exit
+  classes, skill manifest links, capability/provenance metadata, profile
   redaction metadata, delivery/feedback parser contracts, and execution-ledger
-  nouns when declared;
+  nouns when declared. JSON mode stream contracts (7.2.4) and numeric exit-code
+  taxonomies (7.2.5) remain deferred;
 - emit policy warnings or failures through the same validation path used by
   `--check-agent-native`.
 
@@ -844,12 +1022,12 @@ writing artefacts, and reporting diagnostics.
 
 Within `cargo-orthohelp`'s binary entrypoint, the private `GenerationContext`
 only groups borrowed, run-scoped inputs for output dispatch: package selection,
-bridge IR, output directory, and the optional cached en-US localizer. It may be
-used by format-generation helpers in `main.rs`; it is not a reusable library
+bridge IR, output directory, and the optional cached summary localizer. It may
+be used by format-generation helpers in `main.rs`; it is not a reusable library
 context or an owner of those values.
 
 For the first `--format agent-context` implementation, the adapter emits an
-optional `AgentCommand.summary` from the short en-US command description. It
+optional `AgentCommand.summary` from the short chosen command description. It
 does not emit Fluent identifiers, long help text, roff fragments, or PowerShell
 help structures. The adapter emits a positional input only when
 `CliMetadata.positional` is `Some`, ordering emitted positional inputs by
@@ -860,6 +1038,62 @@ as exactly one file at `<out>/agent-context.json` and is also emitted as one
 compact JSON document to stdout, followed by a newline. `--format all` includes
 the same agent-context document beside IR, man pages, and PowerShell artefacts
 and emits that JSON to stdout.
+
+#### 6.3.1.1 Summary locale selection
+
+Agent context remains one document at the output root, but its command
+summaries come from one Fluent catalogue selected in this order:
+
+1. the first parseable value of `--locale`;
+2. otherwise, when no `--locale` value is given, the first parseable locale
+   declared in `[package.metadata.ortho_config] locales`, whether or not
+   `--all-locales` was given;
+3. `en-US`, the historical fallback;
+4. a locale discovered under `locales/` that shares the language subtag of an
+   earlier candidate, in candidate order and then sorted discovery order;
+5. the embedded `en-US` defaults.
+
+A candidate counts only when the package ships at least one `.ftl` resource for
+it and the localizer builds; an unreadable or malformed catalogue is reported
+and the next candidate is tried. Because `en-US` is always a preference, a
+discovered `en-GB` catalogue can supply summaries only after the absent `en-US`
+candidate is skipped. Discovery matches the language subtag, so `zh-Hans`
+matches a `zh` candidate and `ca-valencia` matches a `ca` candidate; a name
+carrying a script or variant subtag stays eligible, and only a name that does
+not parse as a language identifier is skipped. `unic-langid` accepts `_` as a
+separator, so `en_backup` and `en-backup` parse as the same locale. The
+catalogue is then read from the directory the author created, falling back to a
+case-insensitive match, so `en-GB` finds `locales/en-gb` on a case-sensitive
+filesystem. For summary selection, an unparsable `--locale` value is reported
+and skipped in favour of the next explicit value; metadata supplies the
+preference only when no `--locale` is given. The general locale resolver is
+stricter: localized IR, man-page, and PowerShell generation reject an invalid
+`--locale` with `InvalidLocale`, even when a valid value follows, so a typo is
+not harmless to a `--format all` run. Once a localizer is selected, each
+summary is looked up in that one catalogue; an absent identifier or a blank
+resolution omits that command's summary rather than consulting another
+catalogue.
+
+The chosen locale and its source are emitted at `info` as
+`agent-context summary locale selected` with `locale` and `source` fields
+(`requested`, `metadata`, `en-US`, `same-language`, or `embedded-defaults`). A
+choice that differs from the first preference also emits a warning naming the
+first preference, the tried candidates, and the chosen locale; reaching the
+embedded defaults emits a warning that lists the candidates. When no localizer
+builds at all, the warning reports that summaries are omitted. Agent-context
+schema version 1 is unchanged: the choice is diagnostic output, not a document
+field, so consumers see no new keys and no locale-scoped layout.
+
+The selected localizer is reused for localized IR, man-page, and PowerShell
+output only when a requested locale is exactly the same identifier *and* the
+localizer was built from package resources. An embedded-defaults fallback is
+therefore never reused: it would bypass the requested locale's missing or
+malformed catalogue and silently emit human documentation from library
+defaults. This keeps the previous failure a malformed catalogue produced. The
+selection policy lives in `cargo-orthohelp/src/summary_locale/`; the general
+locale resolver keeps its `--locale` and `--all-locales` contract unchanged.
+The decision and its trade-offs are recorded in
+[ADR-0027](adrs/adr-0027-agent-context-summary-locale-selection.md).
 
 `AgentInput.default` is a best-effort display string, not a normative or
 machine-parseable value. The generator normalizes unstable Rust token spacing
@@ -904,6 +1138,14 @@ check alone writes `policy-report.json` and exits. This mirrors the
 generator preconditions (`root_type`, a library target, or an `ortho_config`
 dependency).
 
+The stage evaluates configuration only. Reusable command-metadata rules such as
+`policy::rules::behaviour::check_behaviour` and
+`policy::rules::output::check_output` are library APIs over a compiled agent
+context and are not run by this stage. Wiring them in would need the bridge
+build that Decision D11 excludes, so expanding `--check-agent-native` to cover
+command metadata requires a separate accepted design decision rather than an
+incidental bridge build.
+
 ### 6.3.3 Bridge build ownership and recovery
 
 The `target/orthohelp/<hash>/` directory remains the stable identity for cached
@@ -947,6 +1189,25 @@ the Rust-example and CLI documentation test targets; compilation and artefact
 extraction stay with the Rust-example helper. Neither helper is a general
 application subprocess API.
 
+Test-only commands that start a process run through the shared
+`ortho_config_test_helpers::process` module, which owns the deadline, the
+drained per-stream capture, and descendant cleanup on every supported platform.
+A crate that cannot depend on the helper package includes the module by source
+path instead of copying it. The `ortho_l10n` boundary fixture is the one
+deliberate exception: it keeps its own implementation in
+`tests/boundary/fixture_cargo/process.rs`, because its calls are already
+bounded by a scenario-wide budget and a process-wide serialization lock that
+the shared runner does not model, and the package bans the workspace
+test-helper package in its resolved graph and packaged manifest. No other
+package may add a test-side process-tree implementation. That shared capture
+retains the complete output of each stream because callers report compiler
+diagnostics in full; it drains continuously so a full pipe cannot deadlock a
+child, and memory grows with the output a child produces. The
+documentation-test runner owns its own diagnostics policy instead, so it caps
+each stream at 1 MiB and reports truncation. Production bridge code keeps its
+own ownership rules, because a bridge build holds the target-directory lock and
+a fail-closed recovery marker that test supervision has no part in.
+
 The bridge build retains Cargo's configured compiler and documentation
 wrappers, wrapper settings, job limits, warning flags, and coverage
 instrumentation. Metadata discovery maps `cargo llvm-cov show-env`'s
@@ -963,16 +1224,33 @@ has no presentation sink; `run_cargo` forwards the retained diagnostics to
 stderr after draining the JSON stream and emits a truncation notice when
 needed. IR cache publication remains atomic and skips replacement when the
 existing cache already contains identical content, preserving the established
-path and idempotent-write behaviour.
+path and idempotent-write behaviour. The private `bridge/ir_cache.rs` module
+owns cache-file reads and publication; only bridge orchestration and its
+crate-local tests call it, and it is not a general-purpose filesystem or cache
+abstraction. The unit reports what it did through a closed publish outcome and
+a stage-tagged publish error rather than recording anything itself, so
+persistence and observability are tested at their own boundaries. The
+orchestration boundary in `bridge/mod.rs` names the outcome in tracing, with
+the operation, the outcome, and the write size where applicable, and never
+exposes cache paths.
 
 The bridge cache lookup, target lock, Cargo build, executable snapshot, bridge
 execution, and IR publication emit named tracing spans or events. Outcome
 events use a closed operation and outcome vocabulary and include elapsed time;
-they omit paths, cache keys, error strings, and child output. The one-shot CLI
-installs a tracing subscriber but no metrics recorder, so this path reports
-per-invocation evidence through tracing rather than emitting metrics that the
-default invocation would silently discard. This boundary is recorded in
+they omit paths, cache keys, error strings, and child output. This tracing
+boundary is recorded in
 [ADR-014](adrs/adr-0014-documentation-build-ownership.md#decision-outcome).
+
+With the optional `metrics` feature enabled, bridge cache outcomes also
+increment `cargo_orthohelp.bridge_cache.events`. Its only labels are `operation`
+(`lookup` or `publish`) and `outcome` (`hit`, `miss`, `read_failed`,
+`unchanged`, `updated`, or `write_failed`). The standalone binary installs a
+`tracing`-backed recorder before any bridge work, so the CLI's counters reach
+the operator's existing diagnostics pipeline; a host that installs its own
+recorder first keeps it, because the CLI claims the process-wide slot only when
+it is free. Metric contract tests capture every lookup and publish outcome with
+a thread-local recorder, reject extra label keys or values, and drive one real
+emission through the installed CLI recorder to prove the export path.
 
 An interrupted build whose writer lifetime cannot be confirmed leaves a
 fail-closed ownership marker. A later invocation must not treat that marker as
@@ -983,10 +1261,11 @@ shared cache services are outside the bridge's ownership.
 ## 6.4 Localized IR JSON output
 
 `cargo-orthohelp` emits a localized IR JSON file per locale into
-`<out>/ir/<locale>.json`. The schema mirrors `DocMetadata` but resolves every
-Fluent identifier into a concrete string. The output includes the locale for
-traceability and preserves non-localized fields such as value types or Windows
-metadata.
+`<out>/ir/<locale>.json`. The schema decodes the shared `DocMetadata` that
+`cargo_orthohelp::schema` re-exports from `ortho_config::docs` — one type
+identity, not a mirror — and resolves every Fluent identifier into a concrete
+string. The output includes the locale for traceability and preserves
+non-localized fields such as value types or Windows metadata.
 
 When a Fluent ID cannot be resolved, the output uses `[missing: <id>]` as a
 sentinel so generators can surface gaps during development.
@@ -1028,7 +1307,18 @@ sentinel so generators can surface gaps during development.
       "about": "Run the app",
       "fields": []
     }
-  ]
+  ],
+  "renderer": {
+    "human": { "supported": true, "tty": "adapts" },
+    "machine": { "supported": true, "stdout": "structured" }
+  },
+  "output": {
+    "supports_json": true,
+    "stdout": "data",
+    "exit_classes": [
+      { "name": "success", "meaning": "The command completed" }
+    ]
+  }
 }
 ```
 
@@ -1040,6 +1330,14 @@ localized IR:
 - `headings_ids` -> `headings`
 - `help_id`/`long_help_id` -> `help`/`long_help`
 - `note_id`/`title_id`/`text_id` -> `note`/`title`/`text`
+
+The `renderer` and `output` blocks are the exception: both are copied verbatim,
+never renamed and never localized. Their leaf values are closed policy tokens,
+opaque application-defined field identifiers, and non-localized class names and
+meanings, so translating any of them would corrupt a protocol contract.
+Dropping either block is equally a bug, because a per-locale artefact would
+then contradict the agent context generated from the same metadata; both faces
+carry them, and the behavioural suite compares them across locales.
 
 ### 6.4.2 Locale resource discovery
 
@@ -1062,6 +1360,39 @@ EXAMPLES, SEE ALSO, EXIT STATUS.
 Rules mirror v1: CLI fields in OPTIONS; environment variables in ENVIRONMENT;
 config keys and discovery in FILES; precedence explained; examples rendered
 verbatim.
+
+Escaping is a rendering contract, not a formatting detail. Roff reads a page
+line by line, and a line whose first character is `.` or `'` is a request, so
+every untrusted value — package metadata, localized text, links, and the
+free-form `--man-date` value — is encoded for the slot it lands in. Three
+encoders in `roff::escape` own those slots:
+
+- `escape_quoted_arg` for a macro argument that may contain spaces. It
+  collapses CR and LF to a space, writes a literal backslash as the `\(rs`
+  glyph and a quote as `\(dq`, and drops the control characters groff discards.
+  It serves the `.TH` fields and the `.SH` and `.SS` headings, whose multi-word
+  labels must stay one argument.
+- `escape_unquoted_arg` for a single bare token. It encodes CR, LF, spaces and
+  tabs as an escaped space (a backslash followed by a space), writes a literal
+  backslash as `\(rs` and a quote as `\(dq`, drops the other control
+  characters, and prefixes a leading `.` or `'` with `\&`. It serves the NAME
+  and SYNOPSIS command names, `.BR` cross-references and `.UR` targets.
+- `escape_text` for body lines. It escapes `\`, neutralizes a leading `-`, `.`
+  or `'` on every line, drops the control characters groff discards, and treats
+  LF, CRLF and a lone CR as line breaks.
+
+The glyph form is required in both argument encoders: a macro argument is
+interpreted once more than body text, so the `\\` that suffices for
+`escape_text` would be re-read as the start of an escape and could switch fonts
+mid-name. Dropping the control characters is part of the guarantee, not
+tidiness: groff deletes an invalid input byte while reading and only then
+decides whether the line starts a request, so a leading NUL or vertical tab
+would hide the `.` or `'` behind it and let the request run.
+
+Adversarial renderer tests in `tests/golden/roff_adversarial_tests.rs`, and a
+`groff`/`mandoc` smoke test that runs when either processor is installed, hold
+the contract to a real processor's behaviour rather than to the encoder's own
+unit tests.
 
 ### 7.2 PowerShell help (MAML) and wrapper module
 
@@ -1176,7 +1507,8 @@ Generation time:
 - Missing `en-US` when other cultures exist and `--ensure-en-us` is enabled
   triggers a copy and warning.
 
-Exit non-zero on hard errors and list artefacts on success.
+Exit non-zero on hard errors and list artefacts on success; §6.1.1 fixes the
+three normal-completion statuses.
 
 ## 10. Testing strategy
 
@@ -1190,6 +1522,15 @@ Exit non-zero on hard errors and list artefacts on success.
   `Get-Help {BinName} -Full` works, and CommonParameters render.
   - The argument completer registers with or without `-Native`.
   - Wrapper preserves `$LASTEXITCODE`.
+
+Cold nested builds are warmed before the timed tests run: `make test-warmup`
+fills the trybuild scratch targets and the shared bridge target, and
+`make boundary-prepare` performs the boundary suite's package and consumer
+builds first. A test that starts its own Cargo build inherits those artefacts,
+so a deadline failure means the test's budget or the build is genuinely wrong;
+it is never absorbed by widening the envelope. Tests that start a process also
+run it through `ortho_config_test_helpers::process::run_with_deadline`, which
+bounds the wait and owns the child's process tree.
 
 ## 11. Packaging and MSI guidance
 
