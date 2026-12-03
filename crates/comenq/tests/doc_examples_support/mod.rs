@@ -269,7 +269,8 @@ async fn run_bash_example(
 ) -> Result<Output, Box<dyn Error>> {
     let path = execution_path(stubs)?;
     let script = format!("set -e\n{}", example.body);
-    Ok(Command::new("bash")
+    let mut command = Command::new("bash");
+    command
         .arg("-c")
         .arg(script)
         .env("COMENQ_SOCKET", &fixture.socket)
@@ -283,9 +284,15 @@ async fn run_bash_example(
         .env_remove("XDG_STATE_HOME")
         .envs(envs.iter().copied())
         .stdin(Stdio::null())
-        .current_dir(fixture.working_directory())
-        .output()
-        .await?)
+        .current_dir(fixture.working_directory());
+    for (key, _) in std::env::vars_os() {
+        // Bash imports exported functions before searching PATH, so a
+        // developer's `sudo` function would bypass the stub.
+        if key.to_string_lossy().starts_with("BASH_FUNC_") {
+            command.env_remove(key);
+        }
+    }
+    Ok(command.output().await?)
 }
 
 /// Execute one marked client example against the fixture socket.
