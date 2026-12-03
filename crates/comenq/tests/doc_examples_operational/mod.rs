@@ -281,9 +281,9 @@ fn system_service_invocations(identifier: &str, expected: &Expected) -> Vec<Stub
                 &[
                     "install",
                     "-m",
-                    "640",
+                    "600",
                     "-o",
-                    "root",
+                    "comenq",
                     "-g",
                     "comenq",
                     "/path/to/token",

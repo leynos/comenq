@@ -343,13 +343,14 @@ sudo usermod -aG comenq USER
 Users outside the group cannot use the system socket; they can run their own
 daemon as a user service instead.
 
-Configure a token readable by the `comenq` user, and set its path in
-`/etc/comenqd/config.toml`:
+Configure a token readable only by the `comenq` service user, and set its path
+in `/etc/comenqd/config.toml`. The file is owned by that user with mode `0600`,
+so users who only have socket access through the `comenq` group cannot read it:
 
 <!-- tested-example: system-token-install -->
 ```bash
 sudo install -d -m 750 -o root -g comenq /etc/comenqd
-sudo install -m 640 -o root -g comenq /path/to/token /etc/comenqd/token
+sudo install -m 600 -o comenq -g comenq /path/to/token /etc/comenqd/token
 ```
 
 <!-- tested-example: system-token-config -->
