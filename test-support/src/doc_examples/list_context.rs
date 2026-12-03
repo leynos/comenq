@@ -46,6 +46,11 @@ impl ListContext {
         }
         self.empty_item = false;
         let indentation = indentation_columns(line);
+        if self.paragraph_open && is_setext_underline(trimmed) {
+            self.paragraph_open = false;
+            self.after_blank = false;
+            return;
+        }
         if indentation <= MAX_BLOCK_INDENT && is_thematic_break(trimmed) {
             self.close_items_above(indentation);
             self.after_blank = false;
@@ -148,6 +153,19 @@ impl ListContext {
 /// Report whether a line starts a block that cannot continue a paragraph.
 fn ends_list_item(line: &str) -> bool {
     is_atx_heading(line) || line.starts_with('>') || line.starts_with("<!--")
+}
+
+/// Report whether a line is a Setext heading underline.
+fn is_setext_underline(line: &str) -> bool {
+    let trimmed = line.trim_end_matches([' ', '\t'].as_slice());
+    let mut characters = trimmed.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    if first != '=' && first != '-' {
+        return false;
+    }
+    characters.all(|character| character == first)
 }
 
 /// Report whether a line is a thematic break.

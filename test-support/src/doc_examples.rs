@@ -76,9 +76,24 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     let mut examples = Vec::new();
     let mut identifiers = HashSet::new();
     let mut state = ParseState::default();
+    let mut in_comment = false;
     let mut index = 0;
     while let Some(line) = lines.get(index) {
+        let trimmed = line.trim_start();
+        if in_comment {
+            if trimmed.contains("-->") {
+                in_comment = false;
+            }
+            index += 1;
+            continue;
+        }
         let (depth, content) = split_quote(line);
+        if trimmed.starts_with("<!--") && !trimmed.contains("-->") {
+            state.update(depth, line, &content);
+            in_comment = true;
+            index += 1;
+            continue;
+        }
         let allow_container = state.allows_container(depth, line, &content);
         state.update(depth, line, &content);
         let Some((example, next_index)) =

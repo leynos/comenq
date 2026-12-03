@@ -167,6 +167,10 @@ fn parses_a_marked_example(#[case] opener: &str, #[case] closer: &str) {
 )]
 #[case("2. ~~~bash\n   true\n   ~~~\n", "no tested-example marker")]
 #[case("2. ~~~bash\n", "no tested-example marker")]
+#[case(
+    "Title\n=====\n2. item\n\n    ~~~bash\n    true\n    ~~~\n",
+    "no tested-example marker"
+)]
 fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
     assert!(error_message(markdown).contains(diagnostic));
 }
@@ -236,6 +240,15 @@ fn matches_the_closing_fence_length() {
         None => panic!("expected one example"),
     };
     assert_eq!(example.body, "```\ntrue");
+}
+
+#[test]
+fn ignores_fences_inside_multiline_comments() {
+    let examples = match parse("<!--\n~~~bash\ntrue\n~~~\n-->\n") {
+        Ok(examples) => examples,
+        Err(error) => panic!("expected comment content: {error}"),
+    };
+    assert!(examples.is_empty());
 }
 
 #[test]
