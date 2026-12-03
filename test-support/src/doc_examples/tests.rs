@@ -161,6 +161,11 @@ fn parses_a_marked_example(#[case] opener: &str, #[case] closer: &str) {
     "- - item\n\n      ~~~bash\n      true\n      ~~~\n",
     "no tested-example marker"
 )]
+#[case(
+    "> - item\n>   > nested quote\n>\n>     ~~~bash\n>     true\n>     ~~~\n",
+    "no tested-example marker"
+)]
+#[case("2. ~~~bash\n   true\n   ~~~\n", "no tested-example marker")]
 fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
     assert!(error_message(markdown).contains(diagnostic));
 }
@@ -180,6 +185,8 @@ fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
 #[case("-word\n\n    ~~~bash\n    true\n    ~~~\n")]
 #[case("1234567890. ~~~bash\ntrue\n")]
 #[case("Paragraph.\n2. item\n\n    ~~~bash\n    true\n    ~~~\n")]
+#[case("Paragraph.\n2. ~~~bash\n")]
+#[case("-     - item\n\n      ~~~bash\n      true\n      ~~~\n")]
 fn ignores_indented_code_blocks_without_a_list(#[case] markdown: &str) {
     let examples = match parse(markdown) {
         Ok(examples) => examples,
@@ -226,6 +233,15 @@ fn matches_the_closing_fence_length() {
         None => panic!("expected one example"),
     };
     assert_eq!(example.body, "```\ntrue");
+}
+
+#[test]
+fn overlong_numeric_markers_are_ordinary_prose() {
+    let examples = match parse("4294967296\n") {
+        Ok(examples) => examples,
+        Err(error) => panic!("expected ordinary prose: {error}"),
+    };
+    assert!(examples.is_empty());
 }
 
 #[test]

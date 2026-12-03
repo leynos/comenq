@@ -76,8 +76,7 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     let mut examples = Vec::new();
     let mut identifiers = HashSet::new();
     let mut context = ListContext::default();
-    let mut quote_context = ListContext::default();
-    let mut quote_depth = 0;
+    let mut quote_contexts: Vec<ListContext> = Vec::new();
     let mut index = 0;
     while let Some(line) = lines.get(index) {
         let (depth, content) = split_quote(line);
@@ -87,13 +86,15 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
         } else {
             // A block quote only closes the items it does not sit inside.
             context.ends_block(leading_spaces(line));
-            if depth != quote_depth {
-                quote_context = ListContext::default();
+            while quote_contexts.len() < depth {
+                quote_contexts.push(ListContext::default());
             }
-            quote_context.update(&content);
-            &quote_context
+            let Some(quoted) = quote_contexts.get_mut(depth - 1) else {
+                continue;
+            };
+            quoted.update(&content);
+            &*quoted
         };
-        quote_depth = depth;
         let Some((example, next_index)) =
             parse_marked_example(&lines, index, line, &mut identifiers)?
         else {
@@ -114,7 +115,7 @@ fn reject_unmarked_example(
     index: usize,
     context: &ListContext,
 ) -> Result<(), DocExampleError> {
-    reject_stray_fence(line, index)?;
+    reject_stray_fence(line, index, context.allows_container_fence(line))?;
     if context.rejects_fence(content) {
         return Err(DocExampleError::new(
             index + 1,
@@ -167,9 +168,21 @@ fn parse_marked_example(
     )))
 }
 
+/// Report whether `line` carries a fence with no preceding example marker.
+fn is_stray_fence(line: &str, allow_container: bool) -> bool {
+    if Fence::opening(line).is_some() {
+        return true;
+    }
+    allow_container && container_fence(line)
+}
+
 /// Reject a fence or malformed marker that has no preceding example marker.
-fn reject_stray_fence(line: &str, index: usize) -> Result<(), DocExampleError> {
-    if Fence::opening(line).is_some() || container_fence(line) {
+fn reject_stray_fence(
+    line: &str,
+    index: usize,
+    allow_container: bool,
+) -> Result<(), DocExampleError> {
+    if is_stray_fence(line, allow_container) {
         return Err(DocExampleError::new(
             index + 1,
             "fence has no tested-example marker",

@@ -86,6 +86,14 @@ impl ListContext {
         indented_fence(line, indentation, content_column)
     }
 
+    /// Report whether a container fence on `line` may be recognised.
+    pub(super) fn allows_container_fence(&self, line: &str) -> bool {
+        match list_markers(line).first() {
+            Some(marker) => self.can_interrupt(marker.start),
+            None => true,
+        }
+    }
+
     /// Close items that a block start at `indentation` does not belong to.
     pub(super) fn ends_block(&mut self, indentation: usize) {
         self.close_items_above(indentation);
@@ -212,7 +220,7 @@ fn list_markers(line: &str) -> Vec<ListMarker> {
         let Some(marker) = consume_marker(&mut characters, marker_start) else {
             break;
         };
-        let Some((content_column, has_content)) =
+        let Some((content_column, has_content, can_nest)) =
             consume_content_column(&mut characters, marker.column)
         else {
             break;
@@ -222,7 +230,7 @@ fn list_markers(line: &str) -> Vec<ListMarker> {
             has_content,
             start: marker.start,
         });
-        if !has_content {
+        if !has_content || !can_nest {
             break;
         }
         column = content_column;
@@ -258,12 +266,12 @@ fn consume_marker(characters: &mut Peekable<Chars<'_>>, marker_start: usize) -> 
                 if !character.is_ascii_digit() {
                     break;
                 }
-                digits += 1;
+                if digits - marker_start >= 9 {
+                    return None;
+                }
                 value = value * 10 + (character as u32 - u32::from(b'0'));
+                digits += 1;
                 characters.next();
-            }
-            if digits - marker_start > 9 {
-                return None;
             }
             match characters.next()? {
                 '.' | ')' => Some(Marker {
@@ -282,11 +290,11 @@ fn consume_marker(characters: &mut Peekable<Chars<'_>>, marker_start: usize) -> 
 fn consume_content_column(
     characters: &mut Peekable<Chars<'_>>,
     marker_end: usize,
-) -> Option<(usize, bool)> {
+) -> Option<(usize, bool, bool)> {
     let content_column = consume_whitespace(characters, marker_end);
     if characters.peek().is_none() {
         // Trailing marker whitespace does not move an empty item's content.
-        return Some((marker_end + 1, false));
+        return Some((marker_end + 1, false, false));
     }
     let separator = content_column - marker_end;
     if separator == 0 {
@@ -294,9 +302,10 @@ fn consume_content_column(
         return None;
     }
     if separator > 4 {
-        return Some((marker_end + 1, true));
+        // Excess indentation starts an indented code block, not a nested list.
+        return Some((marker_end + 1, true, false));
     }
-    Some((content_column, true))
+    Some((content_column, true, true))
 }
 
 /// Report whether a line is a fence inside the item at `content_column`.
