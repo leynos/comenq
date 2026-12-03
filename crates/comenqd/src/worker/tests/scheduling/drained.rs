@@ -19,12 +19,13 @@ use comenq_lib::protocol::{PendingEntry, Request, Response};
 use rstest::rstest;
 use std::fs;
 use std::future::Future;
-use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::task::{Context, Poll, Waker};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Wake, Waker};
 use tempfile::{TempDir, tempdir};
 use test_support::temp_config;
 use tokio::sync::{Notify, watch};
+use tokio::time::Instant;
 use wiremock::MockServer;
 
 /// Poll one fresh `Notify::notified()` future without needing a runtime.
@@ -134,6 +135,80 @@ async fn start_worker(queue: &Arc<SharedQueue>, expected_posts: u64) -> WorkerHa
     }
 }
 
+/// Records the paused-time instant at which a hook notification wakes it.
+///
+/// Registering a hook's `notified()` future with this waker captures the
+/// notification order even when the test does not poll the future again:
+/// `Notify::notify_one` calls `wake`, and the recorded instant is the moment
+/// the worker signalled the hook.
+struct WakeRecorder {
+    wake: Mutex<Option<(Instant, u64)>>,
+    order: Arc<AtomicU64>,
+    witnessed: Notify,
+}
+
+impl WakeRecorder {
+    fn new(order: Arc<AtomicU64>) -> Arc<Self> {
+        Arc::new(Self {
+            wake: Mutex::new(None),
+            order,
+            witnessed: Notify::new(),
+        })
+    }
+
+    fn instant(&self) -> Instant {
+        self.wake
+            .lock()
+            .expect("read recorded wake instant")
+            .expect("hook notification should have been recorded")
+            .0
+    }
+
+    fn sequence(&self) -> u64 {
+        self.wake
+            .lock()
+            .expect("read recorded wake sequence")
+            .expect("hook notification should have been recorded")
+            .1
+    }
+}
+
+impl Wake for WakeRecorder {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        // The shared counter gives a total order even when paused time makes
+        // both notifications share an instant.
+        let sequence = self.order.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut wake = self.wake.lock().expect("record wake instant");
+        if wake.is_none() {
+            *wake = Some((Instant::now(), sequence));
+        }
+        drop(wake);
+        self.witnessed.notify_one();
+    }
+}
+
+/// Register `hook` with `recorder` so the next notification is timestamped.
+///
+/// The returned future must stay alive: dropping it would remove the waiter
+/// before the worker notifies the hook.
+fn observe_hook<'a>(
+    hook: &'a Notify,
+    recorder: &Arc<WakeRecorder>,
+) -> std::pin::Pin<Box<dyn Future<Output = ()> + 'a>> {
+    let waker = Waker::from(Arc::clone(recorder));
+    let mut context = Context::from_waker(&waker);
+    let mut notified = Box::pin(hook.notified());
+    assert!(
+        notified.as_mut().poll(&mut context).is_pending(),
+        "the hook should not carry a permit before the worker starts"
+    );
+    notified
+}
+
 /// Signal shutdown and require the worker task to exit cleanly.
 async fn stop_worker(
     shutdown_tx: &watch::Sender<()>,
@@ -216,16 +291,41 @@ async fn assert_metadata_only_queue_is_drained() {
     fs::write(&stray, b"partial writer").expect("write stray temporary file");
     let harness = start_worker(&queue, 1).await;
 
-    // The idle hook proves the post completed before the drained signal, so a
-    // premature notification cannot satisfy this scenario.
-    wait_for_hook_with_real_timeout(&harness.idle, "worker did not finish the queued post").await;
+    // Register both observers before yielding. A notification during the post
+    // would take an earlier sequence and timestamp than the idle wake and fail
+    // the ordering checks.
+    let order = Arc::new(AtomicU64::new(0));
+    let idle_recorder = WakeRecorder::new(Arc::clone(&order));
+    let drained_recorder = WakeRecorder::new(order);
+    let _idle_observer = observe_hook(&harness.idle, &idle_recorder);
+    let _drained_observer = observe_hook(&harness.drained, &drained_recorder);
+
     wait_for_hook_with_real_timeout(
-        &harness.drained,
+        &idle_recorder.witnessed,
+        "worker did not finish the queued post",
+    )
+    .await;
+    wait_for_hook_with_real_timeout(
+        &drained_recorder.witnessed,
         "worker did not report the queue as drained after its last post",
     )
     .await;
     stop_worker(&harness.shutdown_tx, harness.worker).await;
 
+    let idle_at = idle_recorder.instant();
+    let drained_at = drained_recorder.instant();
+    assert!(
+        drained_recorder.sequence() > idle_recorder.sequence(),
+        "the drained notification must follow the completed post: \
+         idle_seq={}, drained_seq={}",
+        idle_recorder.sequence(),
+        drained_recorder.sequence()
+    );
+    assert!(
+        drained_at >= idle_at,
+        "the drained notification must not precede the post: \
+         idle={idle_at:?}, drained={drained_at:?}"
+    );
     assert_eq!(received_post_count(&harness.server).await, 1);
     assert!(
         pending_entries(&queue).await.is_empty(),
