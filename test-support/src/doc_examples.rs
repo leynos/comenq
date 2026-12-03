@@ -75,32 +75,16 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     let lines: Vec<&str> = markdown.lines().collect();
     let mut examples = Vec::new();
     let mut identifiers = HashSet::new();
-    let mut context = ListContext::default();
-    let mut quote_contexts: Vec<ListContext> = Vec::new();
+    let mut state = ParseState::default();
     let mut index = 0;
     while let Some(line) = lines.get(index) {
         let (depth, content) = split_quote(line);
-        let active = if depth == 0 {
-            // An unquoted line closes every open block quote.
-            quote_contexts.clear();
-            context.update(line);
-            &context
-        } else {
-            // A block quote only closes the items it does not sit inside.
-            context.ends_block(leading_spaces(line));
-            while quote_contexts.len() < depth {
-                quote_contexts.push(ListContext::default());
-            }
-            let Some(quoted) = quote_contexts.get_mut(depth - 1) else {
-                continue;
-            };
-            quoted.update(&content);
-            &*quoted
-        };
+        let allow_container = state.allows_container(depth, line, &content);
+        state.update(depth, line, &content);
         let Some((example, next_index)) =
             parse_marked_example(&lines, index, line, &mut identifiers)?
         else {
-            reject_unmarked_example(line, &content, index, active)?;
+            reject_unmarked_example(line, &content, index, &state, depth, allow_container)?;
             index += 1;
             continue;
         };
@@ -110,15 +94,69 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     Ok(examples)
 }
 
+/// Block state for the document and each open block-quote depth.
+#[derive(Debug, Default)]
+struct ParseState {
+    /// Context for top-level blocks.
+    context: ListContext,
+    /// Contexts for open block quotes, outermost first.
+    quotes: Vec<ListContext>,
+}
+
+impl ParseState {
+    /// Report whether a container fence on this line may be recognised.
+    fn allows_container(&self, depth: usize, line: &str, content: &str) -> bool {
+        if depth == 0 {
+            return self.context.allows_container_fence(line);
+        }
+        match self.quotes.get(depth - 1) {
+            Some(quoted) => quoted.allows_container_fence(content),
+            None => true,
+        }
+    }
+
+    /// Update the context for this line's block-quote depth.
+    fn update(&mut self, depth: usize, line: &str, content: &str) {
+        if depth == 0 {
+            // An unquoted line closes every open block quote.
+            self.quotes.clear();
+            self.context.update(line);
+            return;
+        }
+        // A block quote only closes the items it does not sit inside.
+        self.context.ends_block(leading_spaces(line));
+        self.quotes.truncate(depth);
+        while self.quotes.len() < depth {
+            self.quotes.push(ListContext::default());
+        }
+        if let Some(quoted) = self.quotes.get_mut(depth - 1) {
+            quoted.update(content);
+        }
+    }
+
+    /// Report whether the line is an unmarked fence at this depth.
+    fn rejects_fence(&self, depth: usize, content: &str) -> bool {
+        if depth == 0 {
+            return self.context.rejects_fence(content);
+        }
+        match self.quotes.get(depth - 1) {
+            Some(quoted) => quoted.rejects_fence(content),
+            None => false,
+        }
+    }
+}
+
 /// Reject an unmarked fence, including a list continuation line.
 fn reject_unmarked_example(
     line: &str,
     content: &str,
     index: usize,
-    context: &ListContext,
+    state: &ParseState,
+    depth: usize,
+    allow_container: bool,
 ) -> Result<(), DocExampleError> {
-    reject_stray_fence(line, index, context.allows_container_fence(line))?;
-    if context.rejects_fence(content) {
+    reject_stray_fence(line, index, allow_container)?;
+    if state.rejects_fence(depth, content) {
         return Err(DocExampleError::new(
             index + 1,
             "fence has no tested-example marker",
