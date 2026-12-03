@@ -3,11 +3,12 @@
 Fixed timeouts often cause flaky tests, particularly on slower machines, under
 coverage instrumentation, or in continuous integration environments. To address
 this, the `comenqd` integration tests share timeout helpers from
-`crates/comenqd/tests/util/mod.rs`. Each test harness includes the module with
-`mod util;`. Tunable constants expose the multipliers and bounds, allowing
-projects to tweak behaviour without touching call sites. Constants:
-`MIN_TIMEOUT_SECS`, `MAX_TIMEOUT_SECS`, `DEBUG_MULTIPLIER`,
-`COVERAGE_MULTIPLIER`, `CI_MULTIPLIER`, and `PROGRESSIVE_RETRY_PERCENTS`.
+`crates/comenqd/tests/util/mod.rs`. The `daemon` harness (with `test-support`
+enabled) and the `retry_helper` harness include the module with `mod util;`.
+Tunable constants expose the multipliers and bounds, allowing projects to tweak
+behaviour without touching call sites. Constants: `MIN_TIMEOUT_SECS`,
+`MAX_TIMEOUT_SECS`, `DEBUG_MULTIPLIER`, `COVERAGE_MULTIPLIER`, `CI_MULTIPLIER`,
+and `PROGRESSIVE_RETRY_PERCENTS`.
 
 `TimeoutConfig` pairs a base timeout with a `TestComplexity` class. The class
 scales the base timeout: `Simple` is 1×, `Moderate` is 2× and `Complex` is 3×.
@@ -26,12 +27,16 @@ Note: coverage scaling activates when the environment variable
 Note: CI scaling activates when the environment variable `CI` is set.
 
 ```rust
-let config = TimeoutConfig::new(10, TestComplexity::Simple)
-    .with_ci(false)
-    .with_coverage(false);
-let result = timeout_with_retries(config, "worker join", || async { Ok(()) })
-    .await
-    .expect("worker completed");
+use util::{TestComplexity, TimeoutConfig, timeout_with_retries};
+
+async fn worker_timeout() {
+    let config = TimeoutConfig::new(10, TestComplexity::Simple)
+        .with_ci(false)
+        .with_coverage(false);
+    let result = timeout_with_retries(config, "worker join", || async { Ok(()) })
+        .await
+        .expect("worker completed");
+}
 ```
 
 By centralizing these rules, the tests remain concise yet adapt to differing
