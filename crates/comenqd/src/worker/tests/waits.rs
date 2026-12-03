@@ -27,10 +27,12 @@ fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
     future.poll(&mut Context::from_waker(Waker::noop()))
 }
 
-/// Assert a two-second wait stays pending for one second, then times out.
+/// Assert a two-second wait stays pending for one second, then returns
+/// `false` once its deadline has passed.
 ///
-/// The final step awaits the wait future because advancing the clock does not
-/// guarantee the timer driver has run yet; the runtime drives the last poll.
+/// The clock advances a full second past the deadline and the timer driver
+/// gets a turn before a single poll. Awaiting the wait instead would let
+/// Tokio's paused-time auto-advance mask a wait that expires too late.
 async fn assert_pending_until_timeout<F>(mut wait: Pin<&mut F>)
 where
     F: Future<Output = bool>,
@@ -38,8 +40,9 @@ where
     assert!(matches!(poll_once(wait.as_mut()), Poll::Pending));
     tokio::time::advance(Duration::from_secs(1)).await;
     assert!(matches!(poll_once(wait.as_mut()), Poll::Pending));
-    tokio::time::advance(Duration::from_secs(1)).await;
-    assert!(!wait.await);
+    tokio::time::advance(Duration::from_secs(2)).await;
+    tokio::task::yield_now().await;
+    assert!(matches!(poll_once(wait.as_mut()), Poll::Ready(false)));
 }
 
 /// How a retry-deadline wait should observe shutdown.
@@ -102,9 +105,8 @@ enum DeadlinePosition {
 
 /// A deadline that has already arrived returns `false` on the first poll.
 ///
-/// This replaces the former zero-duration `wait_or_shutdown` contract: no
-/// timer is armed and no shutdown state is inspected once the remaining time
-/// is zero.
+/// The shutdown sender stays live and unsignalled, so the test observes only
+/// the expired deadline and does not assert any shutdown ordering.
 #[rstest]
 #[case::deadline_is_now(DeadlinePosition::Now)]
 #[case::deadline_already_passed(DeadlinePosition::AlreadyPassed)]
@@ -160,6 +162,12 @@ async fn retry_wait_prioritizes_shutdown_over_queue_notification() {
     ));
 
     assert!(matches!(poll_once(wait.as_mut()), Poll::Ready(true)));
+
+    // Consuming the queue permit would mean the queue branch ran first, even
+    // though the helper still loops and then observes shutdown. `Notify`
+    // buffers one permit, so it remains available only on the shutdown path.
+    let mut queue_change = std::pin::pin!(changed.notified());
+    assert!(matches!(poll_once(queue_change.as_mut()), Poll::Ready(())));
 }
 
 /// How a scheduled-entry wait should observe shutdown.
