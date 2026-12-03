@@ -9,7 +9,9 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
 
-use self::fence::{Fence, container_fence, fence_body, leading_spaces, split_quote};
+use self::fence::{
+    Fence, MAX_BLOCK_INDENT, container_fence, fence_body, leading_spaces, split_quote,
+};
 use self::list_context::ListContext;
 
 const MARKER_PREFIX: &str = "<!-- tested-example: ";
@@ -79,20 +81,24 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     let mut in_comment = false;
     let mut index = 0;
     while let Some(line) = lines.get(index) {
-        let trimmed = line.trim_start();
-        if in_comment {
-            if trimmed.contains("-->") {
-                in_comment = false;
-            }
-            index += 1;
-            continue;
-        }
         let (depth, content) = split_quote(line);
-        if trimmed.starts_with("<!--") && !trimmed.contains("-->") {
-            state.update(depth, line, &content);
-            in_comment = true;
-            index += 1;
-            continue;
+        match comment_action(line, &mut in_comment) {
+            CommentAction::Inside => {
+                index += 1;
+                continue;
+            }
+            CommentAction::Opened => {
+                state.update(depth, line, &content);
+                index += 1;
+                continue;
+            }
+            CommentAction::Malformed => {
+                return Err(DocExampleError::new(
+                    index + 1,
+                    "malformed tested-example marker",
+                ));
+            }
+            CommentAction::Process => {}
         }
         let allow_container = state.allows_container(depth, line, &content);
         state.update(depth, line, &content);
@@ -107,6 +113,44 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
         index = next_index;
     }
     Ok(examples)
+}
+
+/// Report whether a line opens a multiline HTML comment.
+fn opens_comment(line: &str) -> bool {
+    leading_spaces(line) <= MAX_BLOCK_INDENT && is_unclosed_comment(line.trim_start())
+}
+
+/// Report whether a trimmed line starts an HTML comment it does not close.
+fn is_unclosed_comment(trimmed: &str) -> bool {
+    trimmed.starts_with("<!--") && !trimmed.contains("-->")
+}
+
+/// How a line interacts with a multiline HTML comment.
+enum CommentAction {
+    /// The line is inside the open comment.
+    Inside,
+    /// The line opens a multiline comment.
+    Opened,
+    /// The line starts a malformed tested-example marker.
+    Malformed,
+    /// The line is ordinary Markdown.
+    Process,
+}
+
+/// Classify a line against the current multiline-comment state.
+fn comment_action(line: &str, in_comment: &mut bool) -> CommentAction {
+    if *in_comment {
+        *in_comment = !line.contains("-->");
+        return CommentAction::Inside;
+    }
+    if !opens_comment(line) {
+        return CommentAction::Process;
+    }
+    if line.trim_start().starts_with("<!-- tested-example:") {
+        return CommentAction::Malformed;
+    }
+    *in_comment = true;
+    CommentAction::Opened
 }
 
 /// Block state for the document and each open block-quote depth.
