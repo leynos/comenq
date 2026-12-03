@@ -27,6 +27,21 @@ fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
     future.poll(&mut Context::from_waker(Waker::noop()))
 }
 
+/// Assert a two-second wait stays pending for one second, then times out.
+///
+/// The final step awaits the wait future because advancing the clock does not
+/// guarantee the timer driver has run yet; the runtime drives the last poll.
+async fn assert_pending_until_timeout<F>(mut wait: Pin<&mut F>)
+where
+    F: Future<Output = bool>,
+{
+    assert!(matches!(poll_once(wait.as_mut()), Poll::Pending));
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert!(matches!(poll_once(wait.as_mut()), Poll::Pending));
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert!(!wait.await);
+}
+
 /// How a retry-deadline wait should observe shutdown.
 #[derive(Clone, Copy, Debug)]
 enum RetryShutdownTrigger {
@@ -124,13 +139,7 @@ async fn retry_wait_reports_pending_until_the_timeout_elapses() {
         &mut shutdown_rx
     ));
 
-    assert!(matches!(poll_once(wait.as_mut()), Poll::Pending));
-    tokio::time::advance(Duration::from_secs(1)).await;
-    assert!(matches!(poll_once(wait.as_mut()), Poll::Pending));
-    tokio::time::advance(Duration::from_secs(1)).await;
-    // Advancing the clock does not guarantee the timer driver has run yet, so
-    // await the final wait and let the runtime drive it to completion.
-    assert!(!wait.await);
+    assert_pending_until_timeout(wait.as_mut()).await;
 }
 
 /// Shutdown wins even when a queue notification is already buffered.
@@ -221,11 +230,5 @@ async fn scheduled_wait_returns_false_when_the_timer_elapses() {
     let mut control = WorkerControl::without_hooks(shutdown_rx);
     let mut wait = std::pin::pin!(wait_for_scheduled_entry(&queue, 2, &mut control));
 
-    assert!(matches!(poll_once(wait.as_mut()), Poll::Pending));
-    tokio::time::advance(Duration::from_secs(1)).await;
-    assert!(matches!(poll_once(wait.as_mut()), Poll::Pending));
-    tokio::time::advance(Duration::from_secs(1)).await;
-    // Advancing the clock does not guarantee the timer driver has run yet, so
-    // await the final wait and let the runtime drive it to completion.
-    assert!(!wait.await);
+    assert_pending_until_timeout(wait.as_mut()).await;
 }
