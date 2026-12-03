@@ -1,10 +1,10 @@
 # Users' guide
 
-This guide documents the Comenq 0.1.0 workspace release for people who install
-and operate it. It covers installation, daemon configuration, and day-to-day
-use of the `comenqd` daemon and the `comenq` client. Comenq queues GitHub pull
-request comments locally and posts them in order, enforcing a cooling-off
-period between posts.
+This guide documents the Comenq 0.4.0 release line for people who install and
+operate it. It covers installation, daemon configuration, and day-to-day use of
+the `comenqd` daemon and the `comenq` client. Comenq queues GitHub pull request
+comments locally and posts them in order, enforcing a cooling-off period
+between posts.
 
 Comenq is pre-1.0 software and is not published on crates.io. Command names,
 configuration keys, and the wire protocol may change between releases. Install
@@ -644,6 +644,7 @@ leaves the queue-order and previous-post constraints in place.
   workflows for contributors.
 - The repository's migration guides for [0.1.0](migration-0.1.0.md),
   [0.2.0](migration-0.2.0.md), [0.3.0](migration-0.3.0.md), and
-  [0.4.0](migration-0.4.0.md) describe behaviour changes across releases.
+  [0.4.0](migration-0.4.0.md) describe behaviour changes across the 0.1.0 to
+  0.4.0 release line.
 - [Automated cross-platform packaging](automated-cross-platform-packaging.md)
   describes how the Debian and RPM packages are produced.
