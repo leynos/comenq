@@ -25,6 +25,41 @@ proptest! {
     }
 
     #[test]
+    fn closing_run_length_controls_the_body(
+        marker in prop_oneof![Just('`'), Just('~')],
+        opening in 3usize..10,
+        closing in 1usize..12,
+    ) {
+        let open: String = std::iter::repeat_n(marker, opening).collect();
+        let run: String = std::iter::repeat_n(marker, closing).collect();
+        let tail = if closing >= opening { "" } else { open.as_str() };
+        let markdown = format!(
+            "<!-- tested-example: demo -->\n{open}bash\n{run}\ntrue\n{tail}\n"
+        );
+        let examples = parse(&markdown).expect("valid example");
+        prop_assert_eq!(examples.len(), 1);
+        let body = examples.first().expect("one example").body.as_str();
+        if closing >= opening {
+            prop_assert_eq!(body, "");
+        } else {
+            let expected = format!("{run}\ntrue");
+            prop_assert_eq!(body, expected.as_str());
+        }
+    }
+
+    #[test]
+    fn duplicate_identifiers_are_rejected(id in "[a-z]{1,8}") {
+        let markdown = format!(
+            "<!-- tested-example: {id} -->\n```bash\ntrue\n```\n\
+             <!-- tested-example:  {id}  -->\n```bash\ntrue\n```\n"
+        );
+        match parse(&markdown) {
+            Ok(_) => prop_assert!(false, "expected duplicate identifier rejection"),
+            Err(error) => prop_assert!(error.to_string().contains("duplicate identifier")),
+        }
+    }
+
+    #[test]
     fn unmarked_fences_are_rejected(
         marker in prop_oneof![Just('`'), Just('~')],
         length in 3usize..10,

@@ -19,6 +19,19 @@ use test_support::fixture_fs::read_file;
 
 const USERS_GUIDE: &str = include_str!("../../../docs/users-guide.md");
 
+/// Top-level keys accepted by the daemon configuration schema.
+const KNOWN_CONFIG_KEYS: [&str; 9] = [
+    "github_token",
+    "github_token_file",
+    "github_token_files",
+    "socket_path",
+    "queue_path",
+    "cooldown_period_seconds",
+    "cooldown_flutter_seconds",
+    "restart_min_delay_ms",
+    "github_api_timeout_secs",
+];
+
 /// Examples that execute safely against the fixture daemon.
 const EXECUTABLE: [&str; 5] = [
     "queue-comment",
@@ -29,7 +42,7 @@ const EXECUTABLE: [&str; 5] = [
 ];
 
 /// Examples that document installation, service, or host-network operations.
-const OPERATIONAL: [&str; 20] = [
+const OPERATIONAL: [&str; 21] = [
     "install-packages-debian",
     "install-packages-rpm",
     "install-source",
@@ -38,6 +51,7 @@ const OPERATIONAL: [&str; 20] = [
     "token-rotation",
     "token-file-flag",
     "user-service-install",
+    "user-service-start",
     "user-service-linger",
     "foreground-stop",
     "foreground-run",
@@ -113,12 +127,31 @@ fn validate_configuration_example(example: &DocExample) -> Result<(), Box<dyn Er
 
 /// Parse one documented TOML snippet with contextual errors.
 fn parse_toml_example(example: &DocExample) -> Result<(), Box<dyn Error>> {
-    toml::from_str::<toml::Table>(&example.body).map_err(|error| {
+    if example.body.trim().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("example '{}' has an empty TOML body", example.identifier),
+        )
+        .into());
+    }
+    let table = toml::from_str::<toml::Table>(&example.body).map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("example '{}' is invalid TOML: {error}", example.identifier),
         )
     })?;
+    for key in table.keys() {
+        if !KNOWN_CONFIG_KEYS.contains(&key.as_str()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "example '{}' has unknown configuration key '{key}'",
+                    example.identifier
+                ),
+            )
+            .into());
+        }
+    }
     Ok(())
 }
 
@@ -144,6 +177,7 @@ fn documented_service_drop_in_has_expected_settings() -> Result<(), Box<dyn Erro
             )
         })?;
     let settings = parse_ini(&example.body)?;
+    assert_eq!(settings.len(), 4);
     assert_eq!(settings.get("RuntimeDirectory").copied(), Some("comenq"));
     assert_eq!(settings.get("RuntimeDirectoryMode").copied(), Some("0750"));
     assert_eq!(settings.get("StateDirectory").copied(), Some("comenq"));
@@ -292,6 +326,8 @@ fn expected_invocations(example: &DocExample) -> Vec<(String, String)> {
                 "install",
                 format!("-m600 /path/to/token {home}/.config/comenqd/token"),
             ),
+        ],
+        "user-service-start" => vec![
             invocation("systemctl", "--user daemon-reload"),
             invocation("systemctl", "--user enable --now comenqd.service"),
             invocation("systemctl", "--user status comenqd.service"),
@@ -361,6 +397,11 @@ async fn documented_client_examples_execute_against_the_fixture() -> Result<(), 
     let mut executed = 0;
     let mut classified_operational = 0;
     for example in &examples {
+        assert!(
+            !example.body.trim().is_empty(),
+            "example '{}' has an empty body",
+            example.identifier
+        );
         if EXECUTABLE.contains(&example.identifier.as_str()) {
             exercise_client_example(example).await?;
             executed += 1;

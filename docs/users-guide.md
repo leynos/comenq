@@ -219,15 +219,22 @@ install -Dm644 packaging/linux/comenqd-user.service \
 install -Dm600 packaging/config/comenqd-user.toml \
   ~/.config/comenqd/config.toml
 install -m600 /path/to/token ~/.config/comenqd/token
-systemctl --user daemon-reload
-systemctl --user enable --now comenqd.service
-systemctl --user status comenqd.service
 ```
 
 The user unit runs `%h/.local/bin/comenqd`. The source build above installs the
 daemon there. If `comenqd` came from a package at `/usr/bin/comenqd`, change
 the unit's `ExecStart` to `/usr/bin/comenqd`, or install a source-built binary
 at `~/.local/bin/comenqd`.
+
+After installing the unit and choosing the daemon path, reload systemd and
+start the service:
+
+<!-- tested-example: user-service-start -->
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now comenqd.service
+systemctl --user status comenqd.service
+```
 
 The packaged configuration reads the token from the systemd credential provided
 by the unit's `LoadCredential=token:%h/.config/comenqd/token` directive. Change
