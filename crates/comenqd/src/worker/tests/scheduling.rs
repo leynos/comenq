@@ -18,6 +18,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const COOLDOWN_SECONDS: u64 = 60;
 const FLUTTER_SECONDS: u64 = 7;
 
+mod drained;
 mod mutations;
 
 #[derive(Debug)]
