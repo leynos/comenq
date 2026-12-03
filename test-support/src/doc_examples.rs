@@ -9,6 +9,13 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
 
+mod fence;
+mod list_context;
+#[cfg(test)]
+mod properties;
+#[cfg(test)]
+mod tests;
+
 use self::fence::{
     Fence, MAX_BLOCK_INDENT, container_fence, fence_body, leading_spaces, split_quote,
 };
@@ -307,10 +314,3 @@ fn marker_identifier(line: &str) -> Option<&str> {
         .strip_suffix(MARKER_SUFFIX)
         .map(str::trim)
 }
-
-mod fence;
-mod list_context;
-#[cfg(test)]
-mod properties;
-#[cfg(test)]
-mod tests;
