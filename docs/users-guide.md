@@ -21,11 +21,19 @@ target repository.
 A published release provides Debian (`.deb`) and RPM (`.rpm`) packages for
 `comenq` and `comenqd`. Download both packages for the host architecture from
 the same GitHub release, then install them with the distribution tool. Replace
-the placeholders with the downloaded filenames:
+the placeholders with the downloaded filenames.
 
-<!-- tested-example: install-packages -->
+On Debian or Ubuntu:
+
+<!-- tested-example: install-packages-debian -->
 ```bash
 sudo apt install ./comenq_VERSION_ARCH.deb ./comenqd_VERSION_ARCH.deb
+```
+
+On Fedora, Rocky Linux, or another RPM-based distribution:
+
+<!-- tested-example: install-packages-rpm -->
+```bash
 sudo dnf install ./comenq-VERSION.ARCH.rpm ./comenqd-VERSION.ARCH.rpm
 ```
 
@@ -509,7 +517,7 @@ the most recent attempts while keeping chronological order.
 
 ## Diagnose common problems
 
-The daemon does not start:
+### The daemon does not start
 
 - A missing configuration file is an error even when every setting uses a
   default. Create the file or pass `--config` with an existing path.
@@ -519,7 +527,7 @@ The daemon does not start:
 - If several token sources are configured, confirm the precedence described in
   Supply GitHub tokens.
 
-The client cannot connect:
+### The client cannot connect
 
 - Check `systemctl --user status comenqd.service` or
   `systemctl status comenqd.service`.
@@ -528,7 +536,7 @@ The client cannot connect:
   discovery.
 - Confirm the client and daemon come from the same release.
 
-`await` fails immediately against an older daemon:
+### `await` fails against an older daemon
 
 A daemon built before the streaming await protocol cannot decode
 `Request::Await`, so it answers with its one-shot rejection instead of a
@@ -550,14 +558,14 @@ frame. Check posting history with `comenq hist` before retrying. If the daemon
 closed the connection because it stopped or crashed, check that `comenqd` is
 running before retrying.
 
-The metrics endpoint is unavailable:
+### The metrics endpoint is unavailable
 
 The daemon logs `Prometheus metrics exporter unavailable` and continues running
 when it cannot bind `127.0.0.1:9000`. Stop the process using that port, or
 accept that metrics are unavailable for this run. Queue operations are not
 affected.
 
-A comment is retried repeatedly:
+### A comment is retried repeatedly
 
 `comenq hist` shows the failure reason. Common causes are an expired or
 insufficiently scoped token, a repository the token cannot write to, and
@@ -567,6 +575,8 @@ daemon retries it after a full cooldown.
 The daemon resolves its token pool once at startup. After replacing a token in
 its file, restart the daemon so the new value is loaded before it retries the
 queued entry.
+
+### Interpret exit status
 
 | Exit status | Meaning                                                       |
 | ----------- | ------------------------------------------------------------- |

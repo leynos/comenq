@@ -28,8 +28,9 @@ const EXECUTABLE: [&str; 5] = [
 ];
 
 /// Examples that document installation, service, or host-network operations.
-const OPERATIONAL: [&str; 19] = [
-    "install-packages",
+const OPERATIONAL: [&str; 20] = [
+    "install-packages-debian",
+    "install-packages-rpm",
     "install-source",
     "verify-install",
     "config-file",
@@ -90,12 +91,7 @@ fn assert_output(example: &DocExample, output: &Output) {
 fn validate_configuration_example(example: &DocExample) -> Result<(), Box<dyn Error>> {
     match example.language.as_str() {
         "toml" => {
-            toml::from_str::<toml::Table>(&example.body).map_err(|error| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("example '{}' is invalid TOML: {error}", example.identifier),
-                )
-            })?;
+            parse_toml_example(example)?;
         }
         "ini" => {
             parse_ini(&example.body)?;
@@ -114,16 +110,22 @@ fn validate_configuration_example(example: &DocExample) -> Result<(), Box<dyn Er
     Ok(())
 }
 
+/// Parse one documented TOML snippet with contextual errors.
+fn parse_toml_example(example: &DocExample) -> Result<(), Box<dyn Error>> {
+    toml::from_str::<toml::Table>(&example.body).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("example '{}' is invalid TOML: {error}", example.identifier),
+        )
+    })?;
+    Ok(())
+}
+
 #[test]
 fn documented_toml_examples_parse() -> Result<(), Box<dyn Error>> {
     let examples = parse(USERS_GUIDE)?;
     for example in examples.iter().filter(|example| example.language == "toml") {
-        toml::from_str::<toml::Table>(&example.body).map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("example '{}' is invalid TOML: {error}", example.identifier),
-            )
-        })?;
+        parse_toml_example(example)?;
     }
     Ok(())
 }

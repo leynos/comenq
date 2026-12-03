@@ -19,13 +19,14 @@ fn every_users_guide_example_is_marked() -> Result<(), Box<dyn std::error::Error
 fn bash_examples_are_syntactically_valid() -> Result<(), Box<dyn std::error::Error>> {
     let examples = parse(USERS_GUIDE)?;
     for example in examples.iter().filter(|example| example.language == "bash") {
-        let status = Command::new("bash")
+        let output = Command::new("bash")
             .args(["-n", "-c", &example.body])
-            .status()?;
+            .output()?;
         assert!(
-            status.success(),
-            "example '{}' is not valid shell",
-            example.identifier
+            output.status.success(),
+            "example '{}' is not valid shell: {}",
+            example.identifier,
+            String::from_utf8_lossy(&output.stderr)
         );
     }
     Ok(())

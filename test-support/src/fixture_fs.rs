@@ -64,8 +64,8 @@ pub fn write_executable(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<(
 ///
 /// # Errors
 ///
-/// Returns an error if the parent directory cannot be opened or the directory
-/// cannot be created.
+/// Returns an error if the parent directory cannot be opened, the directory
+/// cannot be created, or the path already exists.
 pub fn create_dir(path: &Path) -> io::Result<()> {
     let (dir, name) = open_parent(path)?;
     dir.create_dir(name)

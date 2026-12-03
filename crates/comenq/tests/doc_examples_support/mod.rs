@@ -118,9 +118,11 @@ async fn serve(listener: UnixListener, requests: Arc<Mutex<Vec<Request>>>) {
         };
         let mut bytes = Vec::new();
         if stream.read_to_end(&mut bytes).await.is_err() {
+            send_error(&mut stream, "fixture failed to read the request").await;
             continue;
         }
         let Ok(request) = serde_json::from_slice::<Request>(&bytes) else {
+            send_error(&mut stream, "fixture failed to decode the request").await;
             continue;
         };
         let reply = reply_for(&request, &mut present);
@@ -194,6 +196,14 @@ fn seeded_entry() -> PendingEntry {
     }
 }
 
+/// Report a malformed request to the client and close the connection.
+async fn send_error(stream: &mut UnixStream, message: &str) {
+    if let Ok(bytes) = serde_json::to_vec(&Response::error(message)) {
+        let _ = stream.write_all(&bytes).await;
+    }
+    let _ = stream.shutdown().await;
+}
+
 /// Write one reply and close the connection.
 async fn send_reply(stream: &mut UnixStream, reply: Reply) {
     match reply {
@@ -227,33 +237,13 @@ fn execution_path(extra: Option<&Path>) -> Result<OsString, Box<dyn Error>> {
     Ok(std::env::join_paths(entries)?)
 }
 
-/// Execute one marked client example against the fixture socket.
-pub(super) async fn run_example(
+/// Execute one marked example with optional command stubs on `PATH`.
+async fn run_bash_example(
     example: &test_support::doc_examples::DocExample,
     fixture: &Fixture,
+    stubs: Option<&Path>,
 ) -> Result<Output, Box<dyn Error>> {
-    let path = execution_path(None)?;
-    let script = format!("set -e\n{}", example.body);
-    Ok(Command::new("bash")
-        .arg("-c")
-        .arg(script)
-        .env("COMENQ_SOCKET", &fixture.socket)
-        .env("PATH", path)
-        .env("RUST_LOG", "off")
-        .env_remove("BASH_ENV")
-        .stdin(Stdio::null())
-        .current_dir(fixture.working_directory())
-        .output()
-        .await?)
-}
-
-/// Execute one operational example with stub commands on `PATH`.
-pub(super) async fn run_operational_example(
-    example: &test_support::doc_examples::DocExample,
-    fixture: &Fixture,
-) -> Result<Output, Box<dyn Error>> {
-    let stub_directory = fixture.stub_directory()?;
-    let path = execution_path(Some(stub_directory.as_path()))?;
+    let path = execution_path(stubs)?;
     let script = format!("set -e\n{}", example.body);
     Ok(Command::new("bash")
         .arg("-c")
@@ -267,4 +257,21 @@ pub(super) async fn run_operational_example(
         .current_dir(fixture.working_directory())
         .output()
         .await?)
+}
+
+/// Execute one marked client example against the fixture socket.
+pub(super) async fn run_example(
+    example: &test_support::doc_examples::DocExample,
+    fixture: &Fixture,
+) -> Result<Output, Box<dyn Error>> {
+    run_bash_example(example, fixture, None).await
+}
+
+/// Execute one operational example with stub commands on `PATH`.
+pub(super) async fn run_operational_example(
+    example: &test_support::doc_examples::DocExample,
+    fixture: &Fixture,
+) -> Result<Output, Box<dyn Error>> {
+    let stub_directory = fixture.stub_directory()?;
+    run_bash_example(example, fixture, Some(stub_directory.as_path())).await
 }
