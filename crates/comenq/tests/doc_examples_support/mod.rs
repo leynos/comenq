@@ -26,14 +26,14 @@ pub(super) const ENTRY_ID: &str = "1a2b3c4d";
 /// Account name exported to example children that expand `$USER`.
 pub(super) const FIXTURE_USER: &str = "fixture-user";
 
-/// Shell fragment that logs the command basename and each argument as one
-/// unit-separator-delimited field.
+/// Shell fragment that logs the command basename, working directory, queue
+/// path override, and each argument as unit-separator-delimited fields.
 ///
 /// The basename keeps the log parseable when the fixture directory contains
-/// spaces, and separate fields preserve argument boundaries.
+/// spaces, and separate fields preserve argument boundaries and context.
 const LOG_INVOCATION: &str = concat!(
     "{\n",
-    "  printf '%s' \"${0##*/}\"\n",
+    "  printf '%s\\037%s\\037%s' \"${0##*/}\" \"$PWD\" \"${COMENQD_QUEUE_PATH-}\"\n",
     "  for argument in \"$@\"; do printf '\\037%s' \"$argument\"; done\n",
     "  printf '\\n'\n",
     "} >> \"$STUB_LOG\"\n",
@@ -82,6 +82,11 @@ impl Fixture {
     /// Directory used as the child process's working directory.
     fn working_directory(&self) -> &Path {
         self._directory.path()
+    }
+
+    /// Directory used as the child process's working directory.
+    pub(super) fn root(&self) -> &Path {
+        self.working_directory()
     }
 
     /// Home directory exported to example children.
@@ -271,6 +276,8 @@ async fn run_bash_example(
         .env("STUB_LOG", fixture.stub_log())
         .env("USER", FIXTURE_USER)
         .env_remove("BASH_ENV")
+        .env_remove("COMENQD_QUEUE_PATH")
+        .env_remove("XDG_STATE_HOME")
         .stdin(Stdio::null())
         .current_dir(fixture.working_directory())
         .output()

@@ -8,6 +8,7 @@
 mod doc_examples_operational;
 mod doc_examples_support;
 
+use comenq_lib::CommentRequest;
 use comenq_lib::protocol::Request;
 use doc_examples_operational::{expected_invocations, stub_invocations};
 use doc_examples_support::{COMMENT_URL, ENTRY_ID, Fixture, run_example, run_operational_example};
@@ -88,6 +89,86 @@ fn request_label(request: &Request) -> &'static str {
         Request::Del { .. } => "del",
         Request::Await { .. } => "await",
         Request::Hist { .. } => "hist",
+    }
+}
+
+/// Assert the target fields of a documented `put` request.
+fn assert_comment(request: &CommentRequest, body: &str) {
+    assert_eq!(request.owner, "owner");
+    assert_eq!(request.repo, "repository");
+    assert_eq!(request.pr_number, 123);
+    assert_eq!(request.body, body);
+}
+
+/// Assert the request contents for an executable example.
+fn assert_requests(identifier: &str, requests: &[Request]) {
+    match identifier {
+        "queue-comment" => assert_queue_comment(requests),
+        "queue-management" => assert_queue_management(requests),
+        "await" | "await-capture" => assert_await(requests),
+        "hist" => assert_hist(requests),
+        _ => panic!("no request assertions for example '{identifier}'"),
+    }
+}
+
+/// Assert both documented `put` requests, including the `--now` flag.
+fn assert_queue_comment(requests: &[Request]) {
+    match requests {
+        [
+            Request::Put {
+                request: first,
+                immediate: false,
+            },
+            Request::Put {
+                request: second,
+                immediate: true,
+            },
+        ] => {
+            assert_comment(first, "Please review this change");
+            assert_comment(second, "Post as soon as possible");
+        }
+        other => panic!("unexpected queue-comment requests: {other:?}"),
+    }
+}
+
+/// Assert the list, bump, bust, and delete requests.
+fn assert_queue_management(requests: &[Request]) {
+    match requests {
+        [
+            Request::List,
+            Request::Bump { id: bump },
+            Request::Bust { id: bust },
+            Request::Del { id: del },
+        ] => {
+            assert_eq!(bump, ENTRY_ID);
+            assert_eq!(bust, ENTRY_ID);
+            assert_eq!(del, ENTRY_ID);
+        }
+        other => panic!("unexpected queue-management requests: {other:?}"),
+    }
+}
+
+/// Assert the await request's identifier.
+fn assert_await(requests: &[Request]) {
+    match requests {
+        [Request::Await { id }] => assert_eq!(id, ENTRY_ID),
+        other => panic!("unexpected await requests: {other:?}"),
+    }
+}
+
+/// Assert the default and explicit history limits.
+fn assert_hist(requests: &[Request]) {
+    match requests {
+        [
+            Request::Hist { limit: None, .. },
+            Request::Hist {
+                limit: Some(20), ..
+            },
+            Request::Hist {
+                limit: Some(20), ..
+            },
+        ] => {}
+        other => panic!("unexpected hist requests: {other:?}"),
     }
 }
 
@@ -232,8 +313,10 @@ async fn exercise_client_example(example: &DocExample) -> Result<(), Box<dyn Err
         example.identifier,
         String::from_utf8_lossy(&output.stderr)
     );
-    let labels: Vec<&str> = fixture.take_requests().iter().map(request_label).collect();
+    let requests = fixture.take_requests();
+    let labels: Vec<&str> = requests.iter().map(request_label).collect();
     assert_eq!(labels, expected_labels(&example.identifier));
+    assert_requests(&example.identifier, &requests);
     assert_output(example, &output);
     Ok(())
 }
@@ -251,7 +334,7 @@ async fn exercise_operational_bash(example: &DocExample) -> Result<(), Box<dyn E
     let log = String::from_utf8(read_file(&fixture.stub_log())?)?;
     assert_eq!(
         stub_invocations(&log),
-        expected_invocations(example, &fixture.home())
+        expected_invocations(example, fixture.root(), &fixture.home())
     );
     Ok(())
 }

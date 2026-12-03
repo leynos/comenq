@@ -35,6 +35,11 @@ impl ListContext {
             return;
         }
         let indentation = indentation_columns(line);
+        if indentation <= MAX_BLOCK_INDENT && is_thematic_break(trimmed) {
+            self.close_items_above(indentation);
+            self.after_blank = false;
+            return;
+        }
         if let Some(content_column) = list_content_column(line)
             && self.can_start_item(indentation)
         {
@@ -94,6 +99,28 @@ impl ListContext {
 /// Report whether a line starts a block that cannot continue a paragraph.
 fn ends_list_item(line: &str) -> bool {
     is_atx_heading(line) || line.starts_with('>')
+}
+
+/// Report whether a line is a thematic break.
+fn is_thematic_break(line: &str) -> bool {
+    let mut marker = None;
+    let mut count = 0;
+    for character in line.chars() {
+        match character {
+            ' ' | '\t' => {}
+            '*' | '-' | '_' => {
+                if let Some(existing) = marker
+                    && existing != character
+                {
+                    return false;
+                }
+                marker = Some(character);
+                count += 1;
+            }
+            _ => return false,
+        }
+    }
+    count >= 3
 }
 
 /// Report whether a line is an ATX heading.

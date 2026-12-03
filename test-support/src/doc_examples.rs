@@ -42,11 +42,11 @@ impl Fence {
         if length < MIN_FENCE_LENGTH {
             return None;
         }
-        let language = trimmed
-            .get(length..)?
-            .split_whitespace()
-            .next()
-            .unwrap_or_default();
+        let info = trimmed.get(length..)?;
+        if marker == '`' && info.contains('`') {
+            return None;
+        }
+        let language = info.split_whitespace().next().unwrap_or_default();
         Some((
             Self {
                 marker,
@@ -215,13 +215,28 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     let mut examples = Vec::new();
     let mut identifiers = HashSet::new();
     let mut context = ListContext::default();
+    let mut quote_context = ListContext::default();
+    let mut quote_depth = 0;
     let mut index = 0;
     while let Some(line) = lines.get(index) {
-        context.update(line);
+        let (depth, content) = split_quote(line);
+        let active = if depth == 0 {
+            context.update(line);
+            &context
+        } else {
+            // An unindented block quote ends any top-level list item.
+            context.update(">");
+            if depth != quote_depth {
+                quote_context = ListContext::default();
+            }
+            quote_context.update(content);
+            &quote_context
+        };
+        quote_depth = depth;
         let Some((example, next_index)) =
             parse_marked_example(&lines, index, line, &mut identifiers)?
         else {
-            reject_unmarked_example(line, index, &context)?;
+            reject_unmarked_example(line, content, index, active)?;
             index += 1;
             continue;
         };
@@ -231,14 +246,26 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     Ok(examples)
 }
 
+/// Split a line into its block-quote depth and inner content.
+fn split_quote(line: &str) -> (usize, &str) {
+    let mut depth = 0;
+    let mut rest = line;
+    while let Some(after) = rest.strip_prefix('>') {
+        depth += 1;
+        rest = after.strip_prefix(' ').unwrap_or(after);
+    }
+    (depth, rest)
+}
+
 /// Reject an unmarked fence, including a list continuation line.
 fn reject_unmarked_example(
     line: &str,
+    content: &str,
     index: usize,
     context: &ListContext,
 ) -> Result<(), DocExampleError> {
     reject_stray_fence(line, index)?;
-    if context.rejects_fence(line) {
+    if context.rejects_fence(content) {
         return Err(DocExampleError::new(
             index + 1,
             "fence has no tested-example marker",
