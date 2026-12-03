@@ -164,12 +164,14 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     let lines: Vec<&str> = markdown.lines().collect();
     let mut examples = Vec::new();
     let mut identifiers = HashSet::new();
+    let mut in_list = false;
     let mut index = 0;
     while let Some(line) = lines.get(index) {
+        update_list_context(line, &mut in_list);
         let Some((example, next_index)) =
             parse_marked_example(&lines, index, line, &mut identifiers)?
         else {
-            reject_stray_fence(line, index)?;
+            reject_unmarked_example(line, index, in_list)?;
             index += 1;
             continue;
         };
@@ -177,6 +179,40 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
         index = next_index;
     }
     Ok(examples)
+}
+
+/// Track whether a list-item block is open at the current line.
+fn update_list_context(line: &str, in_list: &mut bool) {
+    let trimmed = line.trim_start();
+    if trimmed.is_empty() {
+        return;
+    }
+    if strip_list_marker(trimmed).is_some() {
+        *in_list = true;
+        return;
+    }
+    if line.len() == trimmed.len() {
+        *in_list = false;
+    }
+}
+
+/// Reject an unmarked fence, including a list continuation line.
+fn reject_unmarked_example(line: &str, index: usize, in_list: bool) -> Result<(), DocExampleError> {
+    reject_stray_fence(line, index)?;
+    if in_list && indented_fence(line) {
+        return Err(DocExampleError::new(
+            index + 1,
+            "fence has no tested-example marker",
+        ));
+    }
+    Ok(())
+}
+
+/// Report whether a line is a fence indented into list-item content.
+fn indented_fence(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let indentation = line.len().saturating_sub(trimmed.len());
+    indentation >= 4 && Fence::opening(trimmed).is_some()
 }
 
 /// Parse the marked example starting at `index`, if the line is a marker.
@@ -341,8 +377,21 @@ mod tests {
     )]
     #[case("> ~~~bash\n> true\n> ~~~\n", "no tested-example marker")]
     #[case("1. ~~~bash\n   true\n   ~~~\n", "no tested-example marker")]
+    #[case(
+        "- item\n\n    ```bash\n    true\n    ```\n",
+        "no tested-example marker"
+    )]
     fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
         assert!(error_message(markdown).contains(diagnostic));
+    }
+
+    #[test]
+    fn ignores_indented_code_blocks_without_a_list() {
+        let examples = match parse("    ```bash\n    true\n    ```\n") {
+            Ok(examples) => examples,
+            Err(error) => panic!("expected an indented code block: {error}"),
+        };
+        assert!(examples.is_empty());
     }
 
     #[test]
