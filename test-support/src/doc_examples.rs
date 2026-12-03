@@ -11,7 +11,45 @@ use std::fmt;
 
 const MARKER_PREFIX: &str = "<!-- tested-example: ";
 const MARKER_SUFFIX: &str = " -->";
-const FENCE: &str = "```";
+/// Minimum number of marker characters in a fenced block.
+const MIN_FENCE_LENGTH: usize = 3;
+
+/// The marker character and run length of a fenced block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Fence {
+    /// The fence marker, either a backtick or a tilde.
+    marker: char,
+    /// Number of marker characters in the opening fence.
+    length: usize,
+}
+
+impl Fence {
+    /// Parse an opening fence and return it with its language identifier.
+    fn opening(line: &str) -> Option<(Self, &str)> {
+        let trimmed = line.trim_start();
+        let marker = trimmed.chars().next()?;
+        if marker != '`' && marker != '~' {
+            return None;
+        }
+        let length = trimmed.chars().take_while(|ch| *ch == marker).count();
+        if length < MIN_FENCE_LENGTH {
+            return None;
+        }
+        let language = trimmed.get(length..)?.trim();
+        Some((Self { marker, length }, language))
+    }
+
+    /// Report whether `line` closes this fence.
+    fn closes(self, line: &str) -> bool {
+        let trimmed = line.trim();
+        let mut characters = trimmed.chars();
+        let length = characters
+            .by_ref()
+            .take_while(|character| *character == self.marker)
+            .count();
+        length >= self.length && characters.all(char::is_whitespace)
+    }
+}
 
 /// One fenced example from a Markdown document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,51 +114,77 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     let mut identifiers = HashSet::new();
     let mut index = 0;
     while let Some(line) = lines.get(index) {
-        if let Some(identifier) = marker_identifier(line) {
-            if identifier.is_empty() {
-                return Err(DocExampleError::new(index + 1, "marker has no identifier"));
-            }
-            let fence_index = index + 1;
-            let fence_line = lines.get(fence_index).ok_or_else(|| {
-                DocExampleError::new(index + 1, "marker is not followed by a fence")
-            })?;
-            let language = fence_language(fence_line).ok_or_else(|| {
-                DocExampleError::new(fence_index + 1, "marker is not followed by a fence")
-            })?;
-            if language.is_empty() {
-                return Err(DocExampleError::new(
-                    fence_index + 1,
-                    "fence has no language identifier",
-                ));
-            }
-            if !identifiers.insert(identifier.to_owned()) {
-                return Err(DocExampleError::new(
-                    index + 1,
-                    format!("duplicate identifier '{identifier}'"),
-                ));
-            }
-            let (body, next_index) = fence_body(&lines, fence_index)?;
-            examples.push(DocExample {
-                identifier: identifier.to_owned(),
-                language: language.to_owned(),
-                body,
-            });
-            index = next_index;
-        } else if is_fence(line) {
-            return Err(DocExampleError::new(
-                index + 1,
-                "fence has no tested-example marker",
-            ));
-        } else if line.trim_start().starts_with("<!-- tested-example:") {
-            return Err(DocExampleError::new(
-                index + 1,
-                "malformed tested-example marker",
-            ));
-        } else {
+        let Some((example, next_index)) =
+            parse_marked_example(&lines, index, line, &mut identifiers)?
+        else {
+            reject_stray_fence(line, index)?;
             index += 1;
-        }
+            continue;
+        };
+        examples.push(example);
+        index = next_index;
     }
     Ok(examples)
+}
+
+/// Parse the marked example starting at `index`, if the line is a marker.
+fn parse_marked_example(
+    lines: &[&str],
+    index: usize,
+    line: &str,
+    identifiers: &mut HashSet<String>,
+) -> Result<Option<(DocExample, usize)>, DocExampleError> {
+    let Some(identifier) = marker_identifier(line) else {
+        return Ok(None);
+    };
+    if identifier.is_empty() {
+        return Err(DocExampleError::new(index + 1, "marker has no identifier"));
+    }
+    let fence_index = index + 1;
+    let fence_line = lines
+        .get(fence_index)
+        .ok_or_else(|| DocExampleError::new(index + 1, "marker is not followed by a fence"))?;
+    let (fence, language) = Fence::opening(fence_line).ok_or_else(|| {
+        DocExampleError::new(fence_index + 1, "marker is not followed by a fence")
+    })?;
+    if language.is_empty() {
+        return Err(DocExampleError::new(
+            fence_index + 1,
+            "fence has no language identifier",
+        ));
+    }
+    if !identifiers.insert(identifier.to_owned()) {
+        return Err(DocExampleError::new(
+            index + 1,
+            format!("duplicate identifier '{identifier}'"),
+        ));
+    }
+    let (body, next_index) = fence_body(lines, fence_index, fence)?;
+    Ok(Some((
+        DocExample {
+            identifier: identifier.to_owned(),
+            language: language.to_owned(),
+            body,
+        },
+        next_index,
+    )))
+}
+
+/// Reject a fence or malformed marker that has no preceding example marker.
+fn reject_stray_fence(line: &str, index: usize) -> Result<(), DocExampleError> {
+    if Fence::opening(line).is_some() {
+        return Err(DocExampleError::new(
+            index + 1,
+            "fence has no tested-example marker",
+        ));
+    }
+    if line.trim_start().starts_with("<!-- tested-example:") {
+        return Err(DocExampleError::new(
+            index + 1,
+            "malformed tested-example marker",
+        ));
+    }
+    Ok(())
 }
 
 /// Return the identifier from a marker comment, if the line is one.
@@ -129,23 +193,17 @@ fn marker_identifier(line: &str) -> Option<&str> {
         .strip_suffix(MARKER_SUFFIX)
 }
 
-/// Report whether a line opens or closes a fenced block.
-fn is_fence(line: &str) -> bool {
-    line.trim_start().starts_with(FENCE)
-}
-
-/// Return the language identifier from an opening fence.
-fn fence_language(line: &str) -> Option<&str> {
-    line.trim_start().strip_prefix(FENCE).map(str::trim)
-}
-
 /// Collect the body of a fence and return it with the index after the closing
 /// fence.
-fn fence_body(lines: &[&str], fence_index: usize) -> Result<(String, usize), DocExampleError> {
+fn fence_body(
+    lines: &[&str],
+    fence_index: usize,
+    fence: Fence,
+) -> Result<(String, usize), DocExampleError> {
     let mut body_lines = Vec::new();
     let mut index = fence_index + 1;
     while let Some(line) = lines.get(index) {
-        if line.trim() == FENCE {
+        if fence.closes(line) {
             return Ok((body_lines.join("\n"), index + 1));
         }
         body_lines.push(*line);
@@ -189,6 +247,51 @@ mod tests {
         assert_eq!(example.identifier, "demo");
         assert_eq!(example.language, "bash");
         assert_eq!(example.body, "true");
+    }
+
+    #[test]
+    fn parses_a_tilde_fenced_example() {
+        let markdown = concat!(
+            "<!-- tested-example: demo -->\n",
+            "~~~bash\n",
+            "true\n",
+            "~~~\n",
+        );
+        let examples = match parse(markdown) {
+            Ok(examples) => examples,
+            Err(error) => panic!("expected a valid example: {error}"),
+        };
+        let example = match examples.first() {
+            Some(example) => example,
+            None => panic!("expected one example"),
+        };
+        assert_eq!(example.language, "bash");
+        assert_eq!(example.body, "true");
+    }
+
+    #[test]
+    fn rejects_an_unmarked_tilde_fence() {
+        assert!(error_message("~~~bash\ntrue\n~~~\n").contains("no tested-example marker"));
+    }
+
+    #[test]
+    fn matches_the_closing_fence_length() {
+        let markdown = concat!(
+            "<!-- tested-example: demo -->\n",
+            "````bash\n",
+            "```\n",
+            "true\n",
+            "````\n",
+        );
+        let examples = match parse(markdown) {
+            Ok(examples) => examples,
+            Err(error) => panic!("expected a valid example: {error}"),
+        };
+        let example = match examples.first() {
+            Some(example) => example,
+            None => panic!("expected one example"),
+        };
+        assert_eq!(example.body, "```\ntrue");
     }
 
     #[test]
