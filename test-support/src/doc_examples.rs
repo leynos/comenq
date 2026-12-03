@@ -62,7 +62,7 @@ impl Fence {
         let Some(trimmed) = fence_line(line) else {
             return false;
         };
-        let trimmed = trimmed.trim_end();
+        let trimmed = trimmed.trim_end_matches([' ', '\t'].as_slice());
         let marker_run = self.marker.to_string().repeat(self.length);
         let Some(remainder) = trimmed.strip_prefix(&marker_run) else {
             return false;
@@ -70,7 +70,7 @@ impl Fence {
         remainder
             .trim_start_matches(self.marker)
             .chars()
-            .all(char::is_whitespace)
+            .all(|character| character == ' ' || character == '\t')
     }
 }
 
@@ -250,7 +250,17 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
 fn split_quote(line: &str) -> (usize, &str) {
     let mut depth = 0;
     let mut rest = line;
-    while let Some(after) = rest.strip_prefix('>') {
+    loop {
+        let indent = leading_spaces(rest);
+        if indent > MAX_BLOCK_INDENT {
+            break;
+        }
+        let Some(candidate) = rest.get(indent..) else {
+            break;
+        };
+        let Some(after) = candidate.strip_prefix('>') else {
+            break;
+        };
         depth += 1;
         rest = after.strip_prefix(' ').unwrap_or(after);
     }

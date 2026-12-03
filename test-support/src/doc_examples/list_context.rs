@@ -24,6 +24,8 @@ pub(super) struct ListContext {
     items: Vec<usize>,
     /// Whether a blank line separates the current line from preceding content.
     after_blank: bool,
+    /// Whether the innermost item has no content after its marker.
+    empty_item: bool,
 }
 
 impl ListContext {
@@ -31,21 +33,26 @@ impl ListContext {
     pub(super) fn update(&mut self, line: &str) {
         let trimmed = line.trim_start();
         if trimmed.is_empty() {
+            if self.empty_item {
+                // An empty item may begin with one blank line, not two.
+                self.items.pop();
+                self.empty_item = false;
+            }
             self.after_blank = true;
             return;
         }
+        self.empty_item = false;
         let indentation = indentation_columns(line);
         if indentation <= MAX_BLOCK_INDENT && is_thematic_break(trimmed) {
             self.close_items_above(indentation);
             self.after_blank = false;
             return;
         }
-        if let Some(content_column) = list_content_column(line)
+        if let Some((content_column, has_content)) = list_content_column(line)
             && self.can_start_item(indentation)
         {
             self.close_items_above(indentation);
-            self.items.push(content_column);
-            self.after_blank = false;
+            self.start_item(content_column, has_content);
             return;
         }
         if indentation > MAX_BLOCK_INDENT {
@@ -77,6 +84,13 @@ impl ListContext {
             Some(content_column) => indentation < content_column + 4,
             None => indentation <= MAX_BLOCK_INDENT,
         }
+    }
+
+    /// Open a list item whose content starts at `content_column`.
+    fn start_item(&mut self, content_column: usize, has_content: bool) {
+        self.items.push(content_column);
+        self.empty_item = !has_content;
+        self.after_blank = false;
     }
 
     /// Return the innermost open item content column containing `indentation`.
@@ -138,8 +152,8 @@ fn is_atx_heading(line: &str) -> bool {
     }
 }
 
-/// Return the column where a list item's content begins.
-fn list_content_column(line: &str) -> Option<usize> {
+/// Return the content column and whether content follows a list marker.
+fn list_content_column(line: &str) -> Option<(usize, bool)> {
     let mut characters = line.chars().peekable();
     let marker_start = consume_whitespace(&mut characters, 0);
     let marker_end = consume_marker(&mut characters, marker_start)?;
@@ -182,20 +196,22 @@ fn consume_marker(characters: &mut Peekable<Chars<'_>>, marker_start: usize) -> 
     }
 }
 
-/// Consume the marker separator, returning the content column.
+/// Consume the marker separator, returning the content column and whether
+/// content follows.
 fn consume_content_column(
     characters: &mut Peekable<Chars<'_>>,
     marker_end: usize,
-) -> Option<usize> {
+) -> Option<(usize, bool)> {
     let content_column = consume_whitespace(characters, marker_end);
+    if characters.peek().is_none() {
+        // Trailing marker whitespace does not move an empty item's content.
+        return Some((marker_end + 1, false));
+    }
     let separator = content_column - marker_end;
-    if separator == 0 {
-        return characters.peek().is_none().then_some(marker_end + 1);
-    }
     if separator > 4 {
-        return Some(marker_end + 1);
+        return Some((marker_end + 1, true));
     }
-    Some(content_column)
+    Some((content_column, true))
 }
 
 /// Report whether a line is a fence inside the item at `content_column`.

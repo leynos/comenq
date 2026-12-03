@@ -134,6 +134,15 @@ fn parses_a_marked_example(#[case] opener: &str, #[case] closer: &str) {
     "> - item\n>\n>     ~~~bash\n>     true\n>     ~~~\n",
     "no tested-example marker"
 )]
+#[case(
+    " > - item\n >\n >     ~~~bash\n >     true\n >     ~~~\n",
+    "no tested-example marker"
+)]
+#[case("-    \n    ~~~bash\n    true\n    ~~~\n", "no tested-example marker")]
+#[case(
+    "<!-- tested-example: demo -->\n~~~bash\ntrue\n~~~\u{a0}\nfalse\n",
+    "not terminated"
+)]
 fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
     assert!(error_message(markdown).contains(diagnostic));
 }
@@ -149,6 +158,7 @@ fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
 #[case("- outer\n    - inner\n\n          ~~~bash\n          true\n          ~~~\n")]
 #[case("- outer\n    - inner\n\n    Paragraph.\n\n      ~~~bash\n      true\n      ~~~\n")]
 #[case(">     ~~~bash\n>     true\n>     ~~~\n")]
+#[case("-\n\n    ~~~bash\n    true\n    ~~~\n")]
 fn ignores_indented_code_blocks_without_a_list(#[case] markdown: &str) {
     let examples = match parse(markdown) {
         Ok(examples) => examples,
