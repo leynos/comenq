@@ -279,6 +279,7 @@ fn reject_stray_fence(line: &str, index: usize) -> Result<(), DocExampleError> {
 fn marker_identifier(line: &str) -> Option<&str> {
     line.strip_prefix(MARKER_PREFIX)?
         .strip_suffix(MARKER_SUFFIX)
+        .map(str::trim)
 }
 
 /// Collect the body of a fence and return it with the index after the closing
@@ -357,6 +358,23 @@ mod tests {
     #[case(
         "<!-- tested-example:  -->\n```bash\ntrue\n```\n",
         "marker has no identifier"
+    )]
+    #[case(
+        "<!-- tested-example:   -->\n```bash\ntrue\n```\n",
+        "marker has no identifier"
+    )]
+    #[case(
+        concat!(
+            "<!-- tested-example: demo -->\n",
+            "```bash\n",
+            "true\n",
+            "```\n",
+            "<!-- tested-example:  demo -->\n",
+            "```bash\n",
+            "true\n",
+            "```\n",
+        ),
+        "duplicate identifier 'demo'"
     )]
     #[case(
         "<!-- tested-example: demo -->\n```\ntrue\n```\n",
