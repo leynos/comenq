@@ -12,7 +12,7 @@ proptest! {
         language in "[a-z][a-z0-9-]{0,8}",
         body in "[a-z ]{0,40}",
     ) {
-        let fence: String = std::iter::repeat(marker).take(length).collect();
+        let fence: String = std::iter::repeat_n(marker, length).collect();
         let markdown = format!(
             "<!-- tested-example: demo -->\n{fence}{language}\n{body}\n{fence}\n"
         );
@@ -30,7 +30,7 @@ proptest! {
         length in 3usize..10,
         language in "[a-z][a-z0-9-]{0,8}",
     ) {
-        let fence: String = std::iter::repeat(marker).take(length).collect();
+        let fence: String = std::iter::repeat_n(marker, length).collect();
         let markdown = format!("{fence}{language}\ntrue\n{fence}\n");
         prop_assert!(parse(&markdown).is_err());
     }
