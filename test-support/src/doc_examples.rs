@@ -140,6 +140,9 @@ fn strip_list_marker(line: &str) -> Option<&str> {
         return None;
     }
     let digits = line.chars().take_while(|ch| ch.is_ascii_digit()).count();
+    if digits > 9 {
+        return None;
+    }
     let rest = line.get(digits..)?;
     let after_marker = rest.strip_prefix('.').or_else(|| rest.strip_prefix(')'))?;
     if after_marker.is_empty() {
@@ -224,8 +227,8 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
             context.update(line);
             &context
         } else {
-            // An unindented block quote ends any top-level list item.
-            context.update(">");
+            // A block quote only closes the items it does not sit inside.
+            context.ends_block(leading_spaces(line));
             if depth != quote_depth {
                 quote_context = ListContext::default();
             }

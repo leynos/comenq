@@ -78,6 +78,12 @@ impl ListContext {
         indented_fence(line, indentation, content_column)
     }
 
+    /// Close items that a block start at `indentation` does not belong to.
+    pub(super) fn ends_block(&mut self, indentation: usize) {
+        self.close_items_above(indentation);
+        self.after_blank = false;
+    }
+
     /// Report whether a marker at `indentation` begins a list item.
     fn can_start_item(&self, indentation: usize) -> bool {
         match self.item_column(indentation) {
@@ -112,7 +118,7 @@ impl ListContext {
 
 /// Report whether a line starts a block that cannot continue a paragraph.
 fn ends_list_item(line: &str) -> bool {
-    is_atx_heading(line) || line.starts_with('>')
+    is_atx_heading(line) || line.starts_with('>') || line.starts_with("<!--")
 }
 
 /// Report whether a line is a thematic break.
@@ -187,6 +193,9 @@ fn consume_marker(characters: &mut Peekable<Chars<'_>>, marker_start: usize) -> 
                 digits += 1;
                 characters.next();
             }
+            if digits - marker_start > 9 {
+                return None;
+            }
             match characters.next()? {
                 '.' | ')' => Some(digits + 1),
                 _ => None,
@@ -208,6 +217,10 @@ fn consume_content_column(
         return Some((marker_end + 1, false));
     }
     let separator = content_column - marker_end;
+    if separator == 0 {
+        // Non-empty list content needs a space or tab after the marker.
+        return None;
+    }
     if separator > 4 {
         return Some((marker_end + 1, true));
     }

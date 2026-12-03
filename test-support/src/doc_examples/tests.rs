@@ -143,6 +143,14 @@ fn parses_a_marked_example(#[case] opener: &str, #[case] closer: &str) {
     "<!-- tested-example: demo -->\n~~~bash\ntrue\n~~~\u{a0}\nfalse\n",
     "not terminated"
 )]
+#[case(
+    "123456789. ~~~bash\n           true\n           ~~~\n",
+    "no tested-example marker"
+)]
+#[case(
+    "- item\n  > quote\n\n    ~~~bash\n    true\n    ~~~\n",
+    "no tested-example marker"
+)]
 fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
     assert!(error_message(markdown).contains(diagnostic));
 }
@@ -159,6 +167,8 @@ fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
 #[case("- outer\n    - inner\n\n    Paragraph.\n\n      ~~~bash\n      true\n      ~~~\n")]
 #[case(">     ~~~bash\n>     true\n>     ~~~\n")]
 #[case("-\n\n    ~~~bash\n    true\n    ~~~\n")]
+#[case("-word\n\n    ~~~bash\n    true\n    ~~~\n")]
+#[case("1234567890. ~~~bash\ntrue\n")]
 fn ignores_indented_code_blocks_without_a_list(#[case] markdown: &str) {
     let examples = match parse(markdown) {
         Ok(examples) => examples,
@@ -205,6 +215,26 @@ fn matches_the_closing_fence_length() {
         None => panic!("expected one example"),
     };
     assert_eq!(example.body, "```\ntrue");
+}
+
+#[test]
+fn a_marked_example_closes_a_preceding_list_item() {
+    let markdown = concat!(
+        "- item\n",
+        "<!-- tested-example: demo -->\n",
+        "~~~bash\n",
+        "true\n",
+        "~~~\n",
+        "\n",
+        "    ~~~bash\n",
+        "    true\n",
+        "    ~~~\n",
+    );
+    let examples = match parse(markdown) {
+        Ok(examples) => examples,
+        Err(error) => panic!("expected a valid example: {error}"),
+    };
+    assert_eq!(examples.len(), 1);
 }
 
 #[test]
