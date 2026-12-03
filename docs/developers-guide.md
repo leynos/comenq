@@ -393,6 +393,13 @@ configuration). Cargo has no per-profile `rustflags`, so a direct
 `cargo build --release` takes the configuration's flags unless `RUSTFLAGS` is
 assigned too.
 
+`make build` and `make release` take `APP` (default `comenq`) and pass it to
+Cargo as both `--package $(APP)` and `--bin $(APP)`. The workspace root is
+itself a package, so the package selector keeps either binary buildable from
+the repository root; set `APP=comenqd` for the daemon.
+`tests/make_app_contract.rs` dry-runs both targets and both app selections and
+requires each printed command to name both.
+
 On Linux, install `mold` before building: the configuration names it, so a
 build without it fails at link time. CI installs it through `setup-rust`'s
 `install-mold` input. `tests/build_standard_contract.rs` holds the standard. It
