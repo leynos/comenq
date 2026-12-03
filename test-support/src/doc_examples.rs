@@ -118,10 +118,15 @@ fn container_fence(line: &str) -> bool {
     stripped && Fence::opening(rest).is_some()
 }
 
-/// Strip one block-quote marker and its optional space.
+/// Strip one block-quote marker and its optional space or tab.
 fn strip_quote(line: &str) -> Option<&str> {
     let after = line.strip_prefix('>')?;
-    Some(after.strip_prefix(' ').unwrap_or(after))
+    Some(
+        after
+            .strip_prefix(' ')
+            .or_else(|| after.strip_prefix('\t'))
+            .unwrap_or(after),
+    )
 }
 
 /// Strip one unordered or ordered list marker and its following separator.
@@ -261,11 +266,11 @@ fn split_quote(line: &str) -> (usize, &str) {
         let Some(candidate) = rest.get(indent..) else {
             break;
         };
-        let Some(after) = candidate.strip_prefix('>') else {
+        let Some(after) = strip_quote(candidate) else {
             break;
         };
         depth += 1;
-        rest = after.strip_prefix(' ').unwrap_or(after);
+        rest = after;
     }
     (depth, rest)
 }
