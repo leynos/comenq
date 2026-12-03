@@ -249,7 +249,10 @@ async fn exercise_operational_bash(example: &DocExample) -> Result<(), Box<dyn E
         String::from_utf8_lossy(&output.stderr)
     );
     let log = String::from_utf8(read_file(&fixture.stub_log())?)?;
-    assert_eq!(stub_invocations(&log), expected_invocations(example));
+    assert_eq!(
+        stub_invocations(&log),
+        expected_invocations(example, &fixture.home())
+    );
     Ok(())
 }
 

@@ -98,13 +98,20 @@ fn parses_a_marked_example(#[case] opener: &str, #[case] closer: &str) {
 #[case("-\n    ~~~bash\n    true\n    ~~~\n", "no tested-example marker")]
 #[case("1.\n    ~~~bash\n    true\n    ~~~\n", "no tested-example marker")]
 #[case("- item\n\n\t```bash\n\ttrue\n\t```\n", "no tested-example marker")]
+#[case(
+    "- item\ncontinuation\n\n    ~~~bash\n    true\n    ~~~\n",
+    "no tested-example marker"
+)]
 fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
     assert!(error_message(markdown).contains(diagnostic));
 }
 
-#[test]
-fn ignores_indented_code_blocks_without_a_list() {
-    let examples = match parse("    ```bash\n    true\n    ```\n") {
+#[rstest]
+#[case("    ```bash\n    true\n    ```\n")]
+#[case("    - item\n    ~~~bash\n    true\n    ~~~\n")]
+#[case("- item\n\nParagraph.\n\n    ~~~bash\n    true\n    ~~~\n")]
+fn ignores_indented_code_blocks_without_a_list(#[case] markdown: &str) {
+    let examples = match parse(markdown) {
         Ok(examples) => examples,
         Err(error) => panic!("expected an indented code block: {error}"),
     };

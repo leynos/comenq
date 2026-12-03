@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use super::doc_examples_support::FIXTURE_USER;
 use test_support::doc_examples::DocExample;
 
 /// Parse the stubbed command invocations from a fixture log.
@@ -25,9 +26,8 @@ fn invocation(command: &str, args: impl Into<String>) -> (String, String) {
     clippy::too_many_lines,
     reason = "one exhaustive table of documented stub invocations"
 )]
-pub(super) fn expected_invocations(example: &DocExample) -> Vec<(String, String)> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let user = std::env::var("USER").unwrap_or_default();
+pub(super) fn expected_invocations(example: &DocExample, home: &Path) -> Vec<(String, String)> {
+    let home = home.to_string_lossy();
     match example.identifier.as_str() {
         "install-packages-debian" => vec![invocation(
             "sudo",
@@ -84,7 +84,10 @@ pub(super) fn expected_invocations(example: &DocExample) -> Vec<(String, String)
             invocation("systemctl", "--user enable --now comenqd.service"),
             invocation("systemctl", "--user status comenqd.service"),
         ],
-        "user-service-linger" => vec![invocation("loginctl", format!("enable-linger {user}"))],
+        "user-service-linger" => vec![invocation(
+            "loginctl",
+            format!("enable-linger {FIXTURE_USER}"),
+        )],
         "foreground-stop" => vec![invocation("systemctl", "--user stop comenqd.service")],
         "foreground-run" => vec![invocation(
             "comenqd",

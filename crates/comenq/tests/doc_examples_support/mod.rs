@@ -23,6 +23,8 @@ use tokio::task::JoinHandle;
 pub(super) const COMMENT_URL: &str = "https://github.com/owner/repository/pull/123#issuecomment-1";
 /// Identifier carried by the fixture's seeded queue entry.
 pub(super) const ENTRY_ID: &str = "1a2b3c4d";
+/// Account name exported to example children that expand `$USER`.
+pub(super) const FIXTURE_USER: &str = "fixture-user";
 
 /// Logging stub that records its arguments and succeeds.
 const STUB: &str = concat!(
@@ -77,6 +79,11 @@ impl Fixture {
     /// Directory used as the child process's working directory.
     fn working_directory(&self) -> &Path {
         self._directory.path()
+    }
+
+    /// Home directory exported to example children.
+    pub(super) fn home(&self) -> PathBuf {
+        self.working_directory().join("home")
     }
 
     /// Write command stubs into a `bin` subdirectory and return it.
@@ -249,9 +256,11 @@ async fn run_bash_example(
         .arg("-c")
         .arg(script)
         .env("COMENQ_SOCKET", &fixture.socket)
+        .env("HOME", fixture.home())
         .env("PATH", path)
         .env("RUST_LOG", "off")
         .env("STUB_LOG", fixture.stub_log())
+        .env("USER", FIXTURE_USER)
         .env_remove("BASH_ENV")
         .stdin(Stdio::null())
         .current_dir(fixture.working_directory())

@@ -13,6 +13,8 @@ const MARKER_PREFIX: &str = "<!-- tested-example: ";
 const MARKER_SUFFIX: &str = " -->";
 /// Minimum number of marker characters in a fenced block.
 const MIN_FENCE_LENGTH: usize = 3;
+/// Maximum leading indentation, in columns, for a Markdown block marker.
+const MAX_BLOCK_INDENT: usize = 3;
 
 /// The marker character and run length of a fenced block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +61,7 @@ impl Fence {
 /// Return a fence line after at most three leading spaces.
 fn fence_line(line: &str) -> Option<&str> {
     let leading_spaces = line.chars().take_while(|ch| *ch == ' ').count();
-    if leading_spaces > 3 {
+    if leading_spaces > MAX_BLOCK_INDENT {
         return None;
     }
     line.get(leading_spaces..)
@@ -171,14 +173,14 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     let lines: Vec<&str> = markdown.lines().collect();
     let mut examples = Vec::new();
     let mut identifiers = HashSet::new();
-    let mut in_list = false;
+    let mut context = ListContext::default();
     let mut index = 0;
     while let Some(line) = lines.get(index) {
-        update_list_context(line, &mut in_list);
+        context.update(line);
         let Some((example, next_index)) =
             parse_marked_example(&lines, index, line, &mut identifiers)?
         else {
-            reject_unmarked_example(line, index, in_list)?;
+            reject_unmarked_example(line, index, context.in_list)?;
             index += 1;
             continue;
         };
@@ -188,18 +190,44 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     Ok(examples)
 }
 
-/// Track whether a list-item block is open at the current line.
-fn update_list_context(line: &str, in_list: &mut bool) {
-    let trimmed = line.trim_start();
-    if trimmed.is_empty() {
-        return;
-    }
-    if strip_list_marker(trimmed).is_some() {
-        *in_list = true;
-        return;
-    }
-    if line.len() == trimmed.len() {
-        *in_list = false;
+/// Block state read from the preceding Markdown lines.
+///
+/// A fenced block indented into list-item content only carries the example
+/// contract while the item is open. A blank line followed by unindented text
+/// starts a top-level block, while unindented text without a preceding blank
+/// line may lazily continue the item's paragraph.
+#[derive(Debug, Default)]
+struct ListContext {
+    /// Whether a list item may still contain following lines.
+    in_list: bool,
+    /// Whether a blank line separates the current line from preceding content.
+    after_blank: bool,
+}
+
+impl ListContext {
+    /// Update the context from one Markdown line.
+    fn update(&mut self, line: &str) {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            self.after_blank = true;
+            return;
+        }
+        let is_indented = indentation_columns(line) > MAX_BLOCK_INDENT;
+        if !is_indented && strip_list_marker(trimmed).is_some() {
+            self.in_list = true;
+            self.after_blank = false;
+            return;
+        }
+        if line.len() != trimmed.len() {
+            // Indented content belongs to the open item, if there is one.
+            self.after_blank = false;
+            return;
+        }
+        if self.after_blank {
+            // Unindented text after a blank line starts a top-level block.
+            self.in_list = false;
+        }
+        self.after_blank = false;
     }
 }
 
