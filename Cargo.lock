@@ -3068,6 +3068,7 @@ dependencies = [
  "cap-std",
  "mockable",
  "octocrab",
+ "proptest",
  "rstest",
  "serde",
  "serde_yaml",

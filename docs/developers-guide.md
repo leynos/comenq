@@ -287,6 +287,23 @@ directory and exceeded the cold-test timeout. The complete `nextest` run has a
 10-minute global timeout, after which `make test` runs the Cucumber test target
 separately.
 
+### Documented examples
+
+User-facing Markdown marks every fenced example with a stable
+`<!-- tested-example: identifier -->` comment on the line before the fence.
+`test_support::doc_examples::parse` loads those examples and rejects an
+unmarked or unterminated fence, a missing language identifier, a duplicate
+identifier, and a fence nested in a block quote or list item. It returns each
+example's identifier, language, and body.
+
+`tests/doc_examples.rs` enforces that contract for `docs/users-guide.md` and
+syntax-checks every Bash block. `crates/comenq/tests/doc_examples_cli.rs` runs
+the client examples against an isolated Unix-socket daemon, runs the
+operational Bash examples with stubbed privileged commands in a temporary
+directory, and parses the TOML and INI snippets. When adding an example, give
+it a unique identifier and add it to the executable or operational
+classification in that test, so an unclassified example fails the suite.
+
 Pull requests run the suite once. In `ci.yml`'s `build-test` job the coverage
 step selects every workspace target and every feature (`all-targets` and
 `all-features`), the scope `make test`'s `nextest` run has, so it is the only
