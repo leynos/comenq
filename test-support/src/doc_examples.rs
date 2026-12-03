@@ -79,9 +79,13 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     let mut identifiers = HashSet::new();
     let mut state = ParseState::default();
     let mut in_comment = false;
+    let mut comment_depth = 0;
     let mut index = 0;
     while let Some(line) = lines.get(index) {
         let (depth, content) = split_quote(line);
+        if in_comment && depth < comment_depth {
+            in_comment = false;
+        }
         match comment_action(&content, &mut in_comment) {
             CommentAction::Inside => {
                 index += 1;
@@ -89,6 +93,7 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
             }
             CommentAction::Opened => {
                 state.update(depth, line, &content);
+                comment_depth = depth;
                 index += 1;
                 continue;
             }

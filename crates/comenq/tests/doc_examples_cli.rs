@@ -146,6 +146,15 @@ fn parse_toml_example(example: &DocExample) -> Result<(), Box<dyn Error>> {
             .into());
         }
     }
+    toml::from_str::<comenqd::config::Config>(&example.body).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "example '{}' does not match the daemon configuration: {error}",
+                example.identifier
+            ),
+        )
+    })?;
     Ok(())
 }
 

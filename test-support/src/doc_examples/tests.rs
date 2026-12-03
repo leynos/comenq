@@ -173,6 +173,11 @@ fn parses_a_marked_example(#[case] opener: &str, #[case] closer: &str) {
 )]
 #[case("<!-- tested-example: demo\n-->\n", "malformed tested-example marker")]
 #[case("    <!--\n~~~bash\ntrue\n~~~\n-->\n", "no tested-example marker")]
+#[case(
+    "- # Heading\n  2. item\n\n      ~~~bash\n      true\n      ~~~\n",
+    "no tested-example marker"
+)]
+#[case("> <!--\n\n```bash\ntrue\n```\n", "no tested-example marker")]
 fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
     assert!(error_message(markdown).contains(diagnostic));
 }
@@ -196,6 +201,7 @@ fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
 #[case("1234567890. ~~~bash\ntrue\n")]
 #[case("Paragraph.\n2. item\n\n    ~~~bash\n    true\n    ~~~\n")]
 #[case("- item\n---\n\n    ~~~bash\n    true\n    ~~~\n")]
+#[case("- outer\n    - inner\n    ***\n\n      ~~~bash\n      true\n      ~~~\n")]
 #[case("Paragraph.\n2. ~~~bash\n")]
 #[case("-     - item\n\n      ~~~bash\n      true\n      ~~~\n")]
 fn ignores_indented_code_blocks_without_a_list(#[case] markdown: &str) {

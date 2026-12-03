@@ -5,10 +5,11 @@
 //! that open, continue, and close an item, and reports whether a line is a
 //! fence inside it.
 
-use std::iter::Peekable;
-use std::str::Chars;
-
 use super::fence::{Fence, MAX_BLOCK_INDENT, container_fence};
+
+mod markers;
+
+use self::markers::{ListMarker, consume_whitespace, list_markers};
 
 /// Block state read from the preceding Markdown lines.
 ///
@@ -79,13 +80,21 @@ impl ListContext {
 
     /// Consume a thematic break, if this line is one.
     fn update_thematic_break(&mut self, trimmed: &str, indentation: usize) -> bool {
-        if indentation > MAX_BLOCK_INDENT || !is_thematic_break(trimmed) {
+        if !is_thematic_break(trimmed) || !self.thematic_break_allowed(indentation) {
             return false;
         }
         self.close_items_above(indentation);
         self.after_blank = false;
         self.paragraph_open = false;
         true
+    }
+
+    /// Report whether a thematic break at `indentation` is a block, not code.
+    fn thematic_break_allowed(&self, indentation: usize) -> bool {
+        match self.item_column(indentation) {
+            Some(column) => indentation < column + 4,
+            None => indentation <= MAX_BLOCK_INDENT,
+        }
     }
 
     /// Consume list markers, if this line starts one or more items.
@@ -98,7 +107,7 @@ impl ListContext {
         for marker in &markers {
             self.start_item(marker.content_column, marker.has_content);
         }
-        self.paragraph_open = markers.last().is_some_and(|marker| marker.has_content);
+        self.paragraph_open = markers.last().is_some_and(|marker| marker.opens_paragraph);
         true
     }
 
@@ -247,127 +256,6 @@ fn is_atx_heading(line: &str) -> bool {
         None | Some(' ' | '\t') => true,
         Some(_) => false,
     }
-}
-
-/// One list marker at the start of a line or an item's content.
-#[derive(Debug)]
-struct ListMarker {
-    /// Column where the content after this marker begins.
-    content_column: usize,
-    /// Whether the marker line has content after its separator.
-    has_content: bool,
-    /// Ordered-list start number, or `None` for an unordered marker.
-    start: Option<u32>,
-}
-
-/// A consumed list marker.
-#[derive(Debug)]
-struct Marker {
-    /// Column just after the marker.
-    column: usize,
-    /// Ordered start number, or `None` for an unordered marker.
-    start: Option<u32>,
-}
-
-/// Return every list marker that starts this line or its item content.
-fn list_markers(line: &str) -> Vec<ListMarker> {
-    let mut markers = Vec::new();
-    let mut characters = line.chars().peekable();
-    let mut column = 0;
-    loop {
-        let marker_start = consume_whitespace(&mut characters, column);
-        if !markers.is_empty() && marker_start > column + MAX_BLOCK_INDENT {
-            break;
-        }
-        let Some(marker) = consume_marker(&mut characters, marker_start) else {
-            break;
-        };
-        let Some((content_column, has_content, can_nest)) =
-            consume_content_column(&mut characters, marker.column)
-        else {
-            break;
-        };
-        markers.push(ListMarker {
-            content_column,
-            has_content,
-            start: marker.start,
-        });
-        if !has_content || !can_nest {
-            break;
-        }
-        column = content_column;
-    }
-    markers
-}
-
-/// Consume spaces and tabs, returning the resulting column.
-fn consume_whitespace(characters: &mut Peekable<Chars<'_>>, mut columns: usize) -> usize {
-    while let Some(&character) = characters.peek() {
-        let width = match character {
-            ' ' => 1,
-            '\t' => 4 - columns % 4,
-            _ => break,
-        };
-        columns += width;
-        characters.next();
-    }
-    columns
-}
-
-/// Consume a list marker, returning its end column and start number.
-fn consume_marker(characters: &mut Peekable<Chars<'_>>, marker_start: usize) -> Option<Marker> {
-    match characters.next()? {
-        '-' | '*' | '+' => Some(Marker {
-            column: marker_start + 1,
-            start: None,
-        }),
-        first if first.is_ascii_digit() => {
-            let mut digits = marker_start + 1;
-            let mut value = first as u32 - u32::from(b'0');
-            while let Some(&character) = characters.peek() {
-                if !character.is_ascii_digit() {
-                    break;
-                }
-                if digits - marker_start >= 9 {
-                    return None;
-                }
-                value = value * 10 + (character as u32 - u32::from(b'0'));
-                digits += 1;
-                characters.next();
-            }
-            match characters.next()? {
-                '.' | ')' => Some(Marker {
-                    column: digits + 1,
-                    start: Some(value),
-                }),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-/// Consume the marker separator, returning the content column and whether
-/// content follows.
-fn consume_content_column(
-    characters: &mut Peekable<Chars<'_>>,
-    marker_end: usize,
-) -> Option<(usize, bool, bool)> {
-    let content_column = consume_whitespace(characters, marker_end);
-    if characters.peek().is_none() {
-        // Trailing marker whitespace does not move an empty item's content.
-        return Some((marker_end + 1, false, false));
-    }
-    let separator = content_column - marker_end;
-    if separator == 0 {
-        // Non-empty list content needs a space or tab after the marker.
-        return None;
-    }
-    if separator > 4 {
-        // Excess indentation starts an indented code block, not a nested list.
-        return Some((marker_end + 1, true, false));
-    }
-    Some((content_column, true, true))
 }
 
 /// Report whether a line is a fence inside the item at `content_column`.
