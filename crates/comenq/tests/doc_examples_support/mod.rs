@@ -26,17 +26,20 @@ pub(super) const ENTRY_ID: &str = "1a2b3c4d";
 /// Account name exported to example children that expand `$USER`.
 pub(super) const FIXTURE_USER: &str = "fixture-user";
 
-/// Logging stub that records its arguments and succeeds.
+/// Logging stub that records its basename and arguments, then succeeds.
+///
+/// The basename keeps the log parseable when the fixture directory itself
+/// contains spaces.
 const STUB: &str = concat!(
     "#!/bin/sh\n",
-    "printf '%s %s\\n' \"$0\" \"$*\" >> \"$STUB_LOG\"\n",
+    "printf '%s %s\\n' \"${0##*/}\" \"$*\" >> \"$STUB_LOG\"\n",
     "exit 0\n",
 );
 
 /// Logging git stub that also creates the checkout directory.
 const GIT_STUB: &str = concat!(
     "#!/bin/sh\n",
-    "printf '%s %s\\n' \"$0\" \"$*\" >> \"$STUB_LOG\"\n",
+    "printf '%s %s\\n' \"${0##*/}\" \"$*\" >> \"$STUB_LOG\"\n",
     "mkdir -p comenq\n",
     "exit 0\n",
 );

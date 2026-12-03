@@ -9,9 +9,8 @@ use test_support::doc_examples::DocExample;
 pub(super) fn stub_invocations(log: &str) -> Vec<(String, String)> {
     log.lines()
         .filter_map(|line| {
-            let (path, args) = line.split_once(' ')?;
-            let name = Path::new(path).file_name()?.to_str()?.to_owned();
-            Some((name, args.to_owned()))
+            let (name, args) = line.split_once(' ')?;
+            Some((name.to_owned(), args.to_owned()))
         })
         .collect()
 }

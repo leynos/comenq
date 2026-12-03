@@ -90,26 +90,33 @@ fn strip_quote(line: &str) -> Option<&str> {
     Some(after.strip_prefix(' ').unwrap_or(after))
 }
 
-/// Strip one unordered or ordered list marker and its following space.
+/// Strip one unordered or ordered list marker and its following separator.
 fn strip_list_marker(line: &str) -> Option<&str> {
     let mut characters = line.chars();
     let first = characters.next()?;
     if matches!(first, '-' | '*' | '+') {
         let rest = line.get(1..)?;
-        if rest.is_empty() {
-            return Some("");
-        }
-        return rest.strip_prefix(' ');
+        return if rest.is_empty() {
+            Some("")
+        } else {
+            strip_marker_separator(rest)
+        };
     }
     if !first.is_ascii_digit() {
         return None;
     }
     let digits = line.chars().take_while(|ch| ch.is_ascii_digit()).count();
     let rest = line.get(digits..)?;
-    if let Some(after) = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")) {
-        return Some(after);
+    let after_marker = rest.strip_prefix('.').or_else(|| rest.strip_prefix(')'))?;
+    if after_marker.is_empty() {
+        return Some("");
     }
-    matches!(rest, "." | ")").then_some("")
+    strip_marker_separator(after_marker)
+}
+
+/// Strip the mandatory space or tab after a list marker.
+fn strip_marker_separator(rest: &str) -> Option<&str> {
+    rest.strip_prefix(' ').or_else(|| rest.strip_prefix('\t'))
 }
 
 /// One fenced example from a Markdown document.
