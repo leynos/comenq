@@ -26,7 +26,7 @@ struct Fence {
 impl Fence {
     /// Parse an opening fence and return it with its language identifier.
     fn opening(line: &str) -> Option<(Self, &str)> {
-        let trimmed = line.trim_start();
+        let trimmed = fence_line(line)?;
         let marker = trimmed.chars().next()?;
         if marker != '`' && marker != '~' {
             return None;
@@ -41,7 +41,10 @@ impl Fence {
 
     /// Report whether `line` closes this fence.
     fn closes(self, line: &str) -> bool {
-        let trimmed = line.trim();
+        let Some(trimmed) = fence_line(line) else {
+            return false;
+        };
+        let trimmed = trimmed.trim_end();
         let marker_run = self.marker.to_string().repeat(self.length);
         let Some(remainder) = trimmed.strip_prefix(&marker_run) else {
             return false;
@@ -51,6 +54,15 @@ impl Fence {
             .chars()
             .all(char::is_whitespace)
     }
+}
+
+/// Return a fence line after at most three leading spaces.
+fn fence_line(line: &str) -> Option<&str> {
+    let leading_spaces = line.chars().take_while(|ch| *ch == ' ').count();
+    if leading_spaces > 3 {
+        return None;
+    }
+    line.get(leading_spaces..)
 }
 
 /// One fenced example from a Markdown document.
@@ -235,6 +247,7 @@ mod tests {
     #[case("```", "```")]
     #[case("~~~", "~~~")]
     #[case("```", "````")]
+    #[case("```", "   ```")]
     fn parses_a_marked_example(#[case] opener: &str, #[case] closer: &str) {
         let markdown = format!("<!-- tested-example: demo -->\n{opener}bash\ntrue\n{closer}\n");
         let examples = match parse(&markdown) {
@@ -282,6 +295,10 @@ mod tests {
     )]
     #[case(
         "<!-- tested-example: demo -->\n```bash\ntrue\n```x\n",
+        "not terminated"
+    )]
+    #[case(
+        "<!-- tested-example: demo -->\n```bash\ntrue\n    ```\n",
         "not terminated"
     )]
     fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
