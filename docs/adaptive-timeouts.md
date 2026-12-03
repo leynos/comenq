@@ -27,13 +27,17 @@ Note: coverage scaling activates when the environment variable
 Note: CI scaling activates when the environment variable `CI` is set.
 
 ```rust
+mod util;
+
 use util::{TestComplexity, TimeoutConfig, timeout_with_retries};
 
+#[tokio::test]
 async fn worker_timeout() {
     let config = TimeoutConfig::new(10, TestComplexity::Simple)
         .with_ci(false)
         .with_coverage(false);
-    let result = timeout_with_retries(config, "worker join", || async { Ok(()) })
+
+    timeout_with_retries(config, "worker join", || async { Ok(()) })
         .await
         .expect("worker completed");
 }
