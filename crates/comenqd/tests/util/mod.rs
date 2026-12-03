@@ -1,4 +1,14 @@
-//! Shared test utilities for adaptive timeouts and task join diagnostics.
+//! Shared helpers for adaptive test timeouts and task join diagnostics.
+//!
+//! The timeout constants and multipliers feed [`TestComplexity`] and
+//! [`TimeoutConfig`], which [`timeout_with_retries`] uses to retry a future
+//! under progressively longer timeouts. [`join_err`] turns a task
+//! [`JoinError`] into a concise diagnostic.
+//!
+//! Test harnesses include this module with `mod util;`: `retry_helper.rs`
+//! always, and `daemon.rs` when the `test-support` feature is enabled. The
+//! module lives in a `util` subdirectory so `Cargo` does not compile it as a
+//! standalone integration-test target.
 
 use rstest::rstest;
 use std::time::Duration;
