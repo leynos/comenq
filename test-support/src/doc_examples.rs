@@ -9,158 +9,11 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
 
+use self::fence::{Fence, container_fence, fence_body, leading_spaces, split_quote};
 use self::list_context::ListContext;
 
 const MARKER_PREFIX: &str = "<!-- tested-example: ";
 const MARKER_SUFFIX: &str = " -->";
-/// Minimum number of marker characters in a fenced block.
-const MIN_FENCE_LENGTH: usize = 3;
-/// Maximum leading indentation, in columns, for a Markdown block marker.
-const MAX_BLOCK_INDENT: usize = 3;
-
-/// The marker character, run length, and indentation of a fenced block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Fence {
-    /// The fence marker, either a backtick or a tilde.
-    marker: char,
-    /// Number of marker characters in the opening fence.
-    length: usize,
-    /// Leading spaces before the opening fence.
-    indent: usize,
-}
-
-impl Fence {
-    /// Parse an opening fence and return it with its language identifier.
-    fn opening(line: &str) -> Option<(Self, &str)> {
-        let indent = leading_spaces(line);
-        let trimmed = fence_line(line)?;
-        let marker = trimmed.chars().next()?;
-        if marker != '`' && marker != '~' {
-            return None;
-        }
-        let length = trimmed.chars().take_while(|ch| *ch == marker).count();
-        if length < MIN_FENCE_LENGTH {
-            return None;
-        }
-        let info = trimmed.get(length..)?;
-        if marker == '`' && info.contains('`') {
-            return None;
-        }
-        let language = info.split_whitespace().next().unwrap_or_default();
-        Some((
-            Self {
-                marker,
-                length,
-                indent,
-            },
-            language,
-        ))
-    }
-
-    /// Report whether `line` closes this fence.
-    fn closes(self, line: &str) -> bool {
-        let Some(trimmed) = fence_line(line) else {
-            return false;
-        };
-        let trimmed = trimmed.trim_end_matches([' ', '\t'].as_slice());
-        let marker_run = self.marker.to_string().repeat(self.length);
-        let Some(remainder) = trimmed.strip_prefix(&marker_run) else {
-            return false;
-        };
-        remainder
-            .trim_start_matches(self.marker)
-            .chars()
-            .all(|character| character == ' ' || character == '\t')
-    }
-}
-
-/// Count leading spaces.
-fn leading_spaces(line: &str) -> usize {
-    line.chars().take_while(|ch| *ch == ' ').count()
-}
-
-/// Return a fence line after at most three leading spaces.
-fn fence_line(line: &str) -> Option<&str> {
-    let indent = leading_spaces(line);
-    if indent > MAX_BLOCK_INDENT {
-        return None;
-    }
-    line.get(indent..)
-}
-
-/// Remove up to `indent` leading spaces from a fenced block body line.
-fn strip_fence_indent(line: &str, indent: usize) -> &str {
-    let removable = leading_spaces(line).min(indent);
-    line.get(removable..).unwrap_or(line)
-}
-
-/// Report whether a line opens a fence inside a Markdown container.
-fn container_fence(line: &str) -> bool {
-    let Some(mut rest) = fence_line(line) else {
-        return false;
-    };
-    let mut stripped = false;
-    loop {
-        let indent = leading_spaces(rest);
-        if indent > MAX_BLOCK_INDENT {
-            break;
-        }
-        let Some(candidate) = rest.get(indent..) else {
-            break;
-        };
-        let next = strip_quote(candidate).or_else(|| strip_list_marker(candidate));
-        let Some(after) = next else {
-            break;
-        };
-        rest = after;
-        stripped = true;
-    }
-    stripped && Fence::opening(rest).is_some()
-}
-
-/// Strip one block-quote marker and its optional space or tab.
-fn strip_quote(line: &str) -> Option<&str> {
-    let after = line.strip_prefix('>')?;
-    Some(
-        after
-            .strip_prefix(' ')
-            .or_else(|| after.strip_prefix('\t'))
-            .unwrap_or(after),
-    )
-}
-
-/// Strip one unordered or ordered list marker and its following separator.
-fn strip_list_marker(line: &str) -> Option<&str> {
-    let mut characters = line.chars();
-    let first = characters.next()?;
-    if matches!(first, '-' | '*' | '+') {
-        let rest = line.get(1..)?;
-        return if rest.is_empty() {
-            Some("")
-        } else {
-            strip_marker_separator(rest)
-        };
-    }
-    if !first.is_ascii_digit() {
-        return None;
-    }
-    let digits = line.chars().take_while(|ch| ch.is_ascii_digit()).count();
-    if digits > 9 {
-        return None;
-    }
-    let rest = line.get(digits..)?;
-    let after_marker = rest.strip_prefix('.').or_else(|| rest.strip_prefix(')'))?;
-    if after_marker.is_empty() {
-        return Some("");
-    }
-    strip_marker_separator(after_marker)
-}
-
-/// Strip the mandatory space or tab after a list marker.
-fn strip_marker_separator(rest: &str) -> Option<&str> {
-    rest.strip_prefix(' ').or_else(|| rest.strip_prefix('\t'))
-}
-
 /// One fenced example from a Markdown document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocExample {
@@ -237,14 +90,14 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
             if depth != quote_depth {
                 quote_context = ListContext::default();
             }
-            quote_context.update(content);
+            quote_context.update(&content);
             &quote_context
         };
         quote_depth = depth;
         let Some((example, next_index)) =
             parse_marked_example(&lines, index, line, &mut identifiers)?
         else {
-            reject_unmarked_example(line, content, index, active)?;
+            reject_unmarked_example(line, &content, index, active)?;
             index += 1;
             continue;
         };
@@ -252,27 +105,6 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
         index = next_index;
     }
     Ok(examples)
-}
-
-/// Split a line into its block-quote depth and inner content.
-fn split_quote(line: &str) -> (usize, &str) {
-    let mut depth = 0;
-    let mut rest = line;
-    loop {
-        let indent = leading_spaces(rest);
-        if indent > MAX_BLOCK_INDENT {
-            break;
-        }
-        let Some(candidate) = rest.get(indent..) else {
-            break;
-        };
-        let Some(after) = strip_quote(candidate) else {
-            break;
-        };
-        depth += 1;
-        rest = after;
-    }
-    (depth, rest)
 }
 
 /// Reject an unmarked fence, including a list continuation line.
@@ -359,28 +191,7 @@ fn marker_identifier(line: &str) -> Option<&str> {
         .map(str::trim)
 }
 
-/// Collect the body of a fence and return it with the index after the closing
-/// fence.
-fn fence_body(
-    lines: &[&str],
-    fence_index: usize,
-    fence: Fence,
-) -> Result<(String, usize), DocExampleError> {
-    let mut body_lines = Vec::new();
-    let mut index = fence_index + 1;
-    while let Some(line) = lines.get(index) {
-        if fence.closes(line) {
-            return Ok((body_lines.join("\n"), index + 1));
-        }
-        body_lines.push(strip_fence_indent(line, fence.indent));
-        index += 1;
-    }
-    Err(DocExampleError::new(
-        fence_index + 1,
-        "fence is not terminated",
-    ))
-}
-
+mod fence;
 mod list_context;
 #[cfg(test)]
 mod properties;

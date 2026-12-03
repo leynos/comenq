@@ -8,7 +8,7 @@
 use std::iter::Peekable;
 use std::str::Chars;
 
-use super::{Fence, MAX_BLOCK_INDENT, container_fence};
+use super::fence::{Fence, MAX_BLOCK_INDENT, container_fence};
 
 /// Block state read from the preceding Markdown lines.
 ///
@@ -26,6 +26,8 @@ pub(super) struct ListContext {
     after_blank: bool,
     /// Whether the innermost item has no content after its marker.
     empty_item: bool,
+    /// Whether a paragraph is open and could be interrupted by a list.
+    paragraph_open: bool,
 }
 
 impl ListContext {
@@ -39,6 +41,7 @@ impl ListContext {
                 self.empty_item = false;
             }
             self.after_blank = true;
+            self.paragraph_open = false;
             return;
         }
         self.empty_item = false;
@@ -46,13 +49,16 @@ impl ListContext {
         if indentation <= MAX_BLOCK_INDENT && is_thematic_break(trimmed) {
             self.close_items_above(indentation);
             self.after_blank = false;
+            self.paragraph_open = false;
             return;
         }
-        if let Some((content_column, has_content)) = list_content_column(line)
-            && self.can_start_item(indentation)
-        {
+        let markers = list_markers(line);
+        if self.can_open_markers(&markers, indentation) {
             self.close_items_above(indentation);
-            self.start_item(content_column, has_content);
+            for marker in &markers {
+                self.start_item(marker.content_column, marker.has_content);
+            }
+            self.paragraph_open = markers.last().is_some_and(|marker| marker.has_content);
             return;
         }
         if indentation > MAX_BLOCK_INDENT {
@@ -61,11 +67,13 @@ impl ListContext {
                 self.close_items_above(indentation);
             }
             self.after_blank = false;
+            self.paragraph_open = false;
             return;
         }
         if self.after_blank || ends_list_item(trimmed) {
             self.close_items_above(indentation);
         }
+        self.paragraph_open = !ends_list_item(trimmed);
         self.after_blank = false;
     }
 
@@ -90,6 +98,19 @@ impl ListContext {
             Some(content_column) => indentation < content_column + 4,
             None => indentation <= MAX_BLOCK_INDENT,
         }
+    }
+
+    /// Report whether the first marker may open a list at `indentation`.
+    fn can_open_markers(&self, markers: &[ListMarker], indentation: usize) -> bool {
+        let Some(first) = markers.first() else {
+            return false;
+        };
+        self.can_start_item(indentation) && self.can_interrupt(first.start)
+    }
+
+    /// Report whether a marker may interrupt the open paragraph.
+    fn can_interrupt(&self, start: Option<u32>) -> bool {
+        !self.paragraph_open || start.is_none() || start == Some(1)
     }
 
     /// Open a list item whose content starts at `content_column`.
@@ -158,12 +179,55 @@ fn is_atx_heading(line: &str) -> bool {
     }
 }
 
-/// Return the content column and whether content follows a list marker.
-fn list_content_column(line: &str) -> Option<(usize, bool)> {
+/// One list marker at the start of a line or an item's content.
+#[derive(Debug)]
+struct ListMarker {
+    /// Column where the content after this marker begins.
+    content_column: usize,
+    /// Whether the marker line has content after its separator.
+    has_content: bool,
+    /// Ordered-list start number, or `None` for an unordered marker.
+    start: Option<u32>,
+}
+
+/// A consumed list marker.
+#[derive(Debug)]
+struct Marker {
+    /// Column just after the marker.
+    column: usize,
+    /// Ordered start number, or `None` for an unordered marker.
+    start: Option<u32>,
+}
+
+/// Return every list marker that starts this line or its item content.
+fn list_markers(line: &str) -> Vec<ListMarker> {
+    let mut markers = Vec::new();
     let mut characters = line.chars().peekable();
-    let marker_start = consume_whitespace(&mut characters, 0);
-    let marker_end = consume_marker(&mut characters, marker_start)?;
-    consume_content_column(&mut characters, marker_end)
+    let mut column = 0;
+    loop {
+        let marker_start = consume_whitespace(&mut characters, column);
+        if !markers.is_empty() && marker_start > column + MAX_BLOCK_INDENT {
+            break;
+        }
+        let Some(marker) = consume_marker(&mut characters, marker_start) else {
+            break;
+        };
+        let Some((content_column, has_content)) =
+            consume_content_column(&mut characters, marker.column)
+        else {
+            break;
+        };
+        markers.push(ListMarker {
+            content_column,
+            has_content,
+            start: marker.start,
+        });
+        if !has_content {
+            break;
+        }
+        column = content_column;
+    }
+    markers
 }
 
 /// Consume spaces and tabs, returning the resulting column.
@@ -180,24 +244,32 @@ fn consume_whitespace(characters: &mut Peekable<Chars<'_>>, mut columns: usize) 
     columns
 }
 
-/// Consume a list marker, returning the column just after it.
-fn consume_marker(characters: &mut Peekable<Chars<'_>>, marker_start: usize) -> Option<usize> {
+/// Consume a list marker, returning its end column and start number.
+fn consume_marker(characters: &mut Peekable<Chars<'_>>, marker_start: usize) -> Option<Marker> {
     match characters.next()? {
-        '-' | '*' | '+' => Some(marker_start + 1),
+        '-' | '*' | '+' => Some(Marker {
+            column: marker_start + 1,
+            start: None,
+        }),
         first if first.is_ascii_digit() => {
             let mut digits = marker_start + 1;
+            let mut value = first as u32 - u32::from(b'0');
             while let Some(&character) = characters.peek() {
                 if !character.is_ascii_digit() {
                     break;
                 }
                 digits += 1;
+                value = value * 10 + (character as u32 - u32::from(b'0'));
                 characters.next();
             }
             if digits - marker_start > 9 {
                 return None;
             }
             match characters.next()? {
-                '.' | ')' => Some(digits + 1),
+                '.' | ')' => Some(Marker {
+                    column: digits + 1,
+                    start: Some(value),
+                }),
                 _ => None,
             }
         }
