@@ -22,6 +22,7 @@ A published release provides Debian (`.deb`) and RPM (`.rpm`) packages for
 the same GitHub release, then install them with the distribution tool. Replace
 the placeholders with the downloaded filenames:
 
+<!-- tested-example: install-packages -->
 ```bash
 sudo apt install ./comenq_VERSION_ARCH.deb ./comenqd_VERSION_ARCH.deb
 sudo dnf install ./comenq-VERSION.ARCH.rpm ./comenqd-VERSION.ARCH.rpm
@@ -29,7 +30,7 @@ sudo dnf install ./comenq-VERSION.ARCH.rpm ./comenqd-VERSION.ARCH.rpm
 
 The `comenqd` package creates the `comenq` system user and group, installs the
 `comenqd.service` unit, and installs `/etc/comenqd/config.toml`. Its
-post-install script enables and starts the service. The service cannot post
+post-install script enables and starts the service. The service cannot start
 until a GitHub token is configured; see Supply GitHub tokens and Run the daemon
 as a system service.
 
@@ -38,6 +39,7 @@ Building from source needs a Rust toolchain. The repository's
 automatically inside the checkout. Build optimized binaries with
 `make release`, then install them:
 
+<!-- tested-example: install-source -->
 ```bash
 git clone https://github.com/leynos/comenq.git
 cd comenq
@@ -48,6 +50,7 @@ install -Dm755 target/release/comenqd ~/.local/bin/comenqd
 
 Ensure `~/.local/bin` is on `PATH`, then verify that both commands resolve:
 
+<!-- tested-example: verify-install -->
 ```bash
 command -v comenq comenqd
 comenq --help
@@ -80,8 +83,8 @@ does not let a comment overtake the queue or an existing cooldown.
 
 ## Configure the daemon
 
-The daemon merges four configuration sources. Each later source overrides the
-earlier ones, so the precedence is:
+The daemon merges four configuration sources. Each earlier source overrides the
+later ones, so the precedence is:
 
 1. command-line flag,
 2. `COMENQD_*` environment variable,
@@ -122,6 +125,7 @@ enumeration order.
 A minimal configuration file might contain only the settings that differ from
 the defaults:
 
+<!-- tested-example: config-file -->
 ```toml
 github_token_file = "/etc/comenqd/token"
 socket_path = "/run/comenq/comenq.sock"
@@ -159,6 +163,7 @@ path expands from the daemon environment, which lets a systemd unit reference
 To rotate posts across several identities, store one PAT in each restricted
 file and list the files in the order the daemon must use them:
 
+<!-- tested-example: token-rotation -->
 ```toml
 github_token_files = [
   "/home/user/pandalump-token",
@@ -179,6 +184,7 @@ or `0640` with group ownership by the service group.
 
 To select a token file explicitly, use the `--github-token-file FILE` form:
 
+<!-- tested-example: token-file-flag -->
 ```bash
 comenqd --config /etc/comenqd/config.toml \
   --github-token-file /run/credentials/comenqd/token
@@ -189,10 +195,12 @@ The file path overrides configured single-token paths and a token pool;
 
 ## Run the daemon as a user service
 
-The per-user service needs no root privileges. Install the binaries as
-described in Install Comenq, then install the unit, example configuration, and
-token file:
+The per-user service needs no root privileges. The unit and example
+configuration are repository files, not package payloads, so run these commands
+from a checkout of the matching release. Install the binaries as described in
+Install Comenq, then install the unit, example configuration, and token file:
 
+<!-- tested-example: user-service-install -->
 ```bash
 install -Dm644 packaging/linux/comenqd-user.service \
   ~/.config/systemd/user/comenqd.service
@@ -220,14 +228,19 @@ that directory.
 A user service normally stops when the last session for the user ends. To keep
 it running while the user is logged out, enable lingering once:
 
+<!-- tested-example: user-service-linger -->
 ```bash
 loginctl enable-linger "$USER"
 ```
 
-For a manual foreground run, start the daemon with the same configuration:
+For a manual foreground run, start the daemon with the same configuration. The
+example configuration selects `${CREDENTIALS_DIRECTORY}/token`, a placeholder
+that only a systemd unit supplies, so pass the token file explicitly:
 
+<!-- tested-example: foreground-run -->
 ```bash
-comenqd --config ~/.config/comenqd/config.toml
+comenqd --config ~/.config/comenqd/config.toml \
+  --github-token-file ~/.config/comenqd/token
 ```
 
 When launched manually, `comenqd` creates missing parent components for its
@@ -240,48 +253,63 @@ systemd-provisioned `RuntimeDirectory`.
 Installing the `comenqd` package creates the `comenq` system user and group,
 prepares `/var/lib/comenq`, and installs `/etc/comenqd/config.toml`. The
 post-install script enables and starts `comenqd.service`. Configure a token
-readable by the `comenq` user, then restart the service:
+readable by the `comenq` user, and set its path in `/etc/comenqd/config.toml`:
 
+<!-- tested-example: system-token-install -->
 ```bash
 sudo install -d -m 750 -o root -g comenq /etc/comenqd
 sudo install -m 640 -o root -g comenq /path/to/token /etc/comenqd/token
-sudo systemctl restart comenqd.service
-sudo systemctl status comenqd.service
 ```
 
-Set the same path in `/etc/comenqd/config.toml`:
-
+<!-- tested-example: system-token-config -->
 ```toml
 github_token_file = "/etc/comenqd/token"
 ```
 
-Read the service log with:
+Then restart the service so it loads the new configuration, and read the log:
 
+<!-- tested-example: system-restart -->
 ```bash
+sudo systemctl restart comenqd.service
+sudo systemctl status comenqd.service
 sudo journalctl -u comenqd.service --since today
 ```
 
-The packaged unit runs with `ProtectSystem=strict`, which makes most of the
-host file system read-only. The unit in this repository does not provision its
-runtime or state directories. If the installed package does not already do so,
-add a drop-in:
+The packaged system unit runs with `ProtectSystem=strict`, which makes most of
+the host file system read-only. The system unit in this repository does not
+provision its runtime or state directories. If the installed package does not
+already do so, add a drop-in:
 
+<!-- tested-example: systemd-drop-in-edit -->
 ```bash
 sudo systemctl edit comenqd.service
 ```
 
+<!-- tested-example: systemd-drop-in -->
 ```ini
 [Service]
 RuntimeDirectory=comenq
-RuntimeDirectoryMode=0700
+RuntimeDirectoryMode=0750
 StateDirectory=comenq
 StateDirectoryMode=0700
 ```
 
 `RuntimeDirectory` creates `/run/comenq` for the default socket and removes it
 when the service stops. `StateDirectory` creates `/var/lib/comenq` for the
-queue and retains it across restarts. Both directories are writable by the
-service user.
+queue and retains it across restarts. The service user owns both directories.
+
+The daemon creates its socket with mode `0660`, owned by the `comenq` group. The
+`0750` runtime-directory mode lets members of that group traverse
+`/run/comenq` and connect to the socket. Add each intended client user to the
+group, then start a new session so the membership takes effect:
+
+<!-- tested-example: systemd-group -->
+```bash
+sudo usermod -aG comenq USER
+```
+
+Users outside the group cannot use the system socket; they can run their own
+daemon as a user service instead.
 
 ## Connect the client
 
@@ -306,6 +334,7 @@ the argument parser, so `--help` lists it only in the `--socket` description
 and never as an environment fallback. Use `--socket PATH` or
 `COMENQ_SOCKET=PATH` to select exactly one socket:
 
+<!-- tested-example: client-socket -->
 ```bash
 COMENQ_SOCKET=/run/comenq/comenq.sock comenq list
 comenq --socket /run/comenq/comenq.sock list
@@ -321,6 +350,7 @@ Use `put` to enqueue a comment. The repository must be in `owner/repo` format
 with exactly one slash, the PR number must be an integer, and the comment body
 should be quoted:
 
+<!-- tested-example: queue-comment -->
 ```bash
 comenq put owner/repository 123 "Please review this change"
 comenq put --now owner/repository 123 "Post as soon as possible"
@@ -341,6 +371,7 @@ rejected before it is sent. The queue accepts at most 1,024 pending entries and
 
 `list` shows pending comments in posting order:
 
+<!-- tested-example: queue-management -->
 ```bash
 comenq list
 comenq bump 1a2b3c4d
@@ -379,6 +410,7 @@ The identifier must be exactly eight hexadecimal characters, as printed by
 `put` or `list`; letters are accepted in either case and normalized to
 lowercase:
 
+<!-- tested-example: await -->
 ```bash
 comenq await 1a2b3c4d
 ```
@@ -388,6 +420,7 @@ including the comment fragment, as its only standard-output line. Progress
 countdowns are newline-terminated lines on standard error, so scripts can
 capture the URL directly:
 
+<!-- tested-example: await-capture -->
 ```bash
 URL=$(comenq await 1a2b3c4d)
 printf '%s\n' "$URL"
@@ -430,6 +463,7 @@ invalid.
 The daemon records every posting attempt, successful or failed, in its
 posting-history log. `hist` prints the log oldest first:
 
+<!-- tested-example: hist -->
 ```bash
 comenq hist
 comenq hist -n 20
@@ -504,6 +538,10 @@ insufficiently scoped token, a repository the token cannot write to, and
 network or GitHub API outages. Fix the cause; the entry remains queued and the
 daemon retries it after a full cooldown.
 
+The daemon resolves its token pool once at startup. After replacing a token in
+its file, restart the daemon so the new value is loaded before it retries the
+queued entry.
+
 | Exit status | Meaning                                                       |
 | ----------- | ------------------------------------------------------------- |
 | `0`         | The operation succeeded; for `await`, the post was confirmed. |
@@ -519,6 +557,7 @@ The daemon attempts to expose Prometheus metrics at
 loopback interface, so it is not reachable from other hosts. Scrape it from the
 machine running `comenqd`:
 
+<!-- tested-example: metrics-curl -->
 ```bash
 curl http://127.0.0.1:9000/metrics
 ```
