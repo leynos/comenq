@@ -58,7 +58,10 @@ fn open_queue(dir: &tempfile::TempDir) -> Arc<SharedQueue> {
 }
 
 /// Build a `put` payload whose serialized size is exactly `target` bytes.
-fn payload_of_size(target: usize) -> Vec<u8> {
+///
+/// Returns the payload and the comment body it carries so callers can assert
+/// the body survives the round trip rather than only agreeing between outputs.
+fn payload_of_size(target: usize) -> (Vec<u8>, String) {
     let base = Request::Put {
         request: CommentRequest {
             owner: "o".into(),
@@ -72,18 +75,19 @@ fn payload_of_size(target: usize) -> Vec<u8> {
     let Some(body_len) = target.checked_sub(base_len) else {
         panic!("target payload size {target} bytes is below the {base_len}-byte JSON overhead");
     };
+    let body = "a".repeat(body_len);
     let request = Request::Put {
         request: CommentRequest {
             owner: "o".into(),
             repo: "r".into(),
             pr_number: 0,
-            body: "a".repeat(body_len),
+            body: body.clone(),
         },
         immediate: false,
     };
     let payload = serde_json::to_vec(&request).expect("serialize");
     assert_eq!(payload.len(), target);
-    payload
+    (payload, body)
 }
 
 /// Exchange one request with `handle_client` over a socket pair.
@@ -178,7 +182,7 @@ async fn handle_client_honours_the_request_size_boundary(
 ) {
     let dir = tempdir().expect("tempdir");
     let queue = open_queue(&dir);
-    let payload = payload_of_size(size);
+    let (payload, submitted_body) = payload_of_size(size);
 
     let (handler_result, reply) = timeout(
         EXCHANGE_DEADLINE,
@@ -192,6 +196,10 @@ async fn handle_client_honours_the_request_size_boundary(
         handler_result.expect("payload at or under the limit should be accepted");
         let response: Response = serde_json::from_slice(&reply).expect("parse reply");
         let accepted = accepted_entry(&response);
+        assert_eq!(
+            accepted.body, submitted_body,
+            "accepted body should be preserved"
+        );
         let entries = queued_entries(&queue).await;
         assert_eq!(entries.len(), 1, "accepted payload should queue one entry");
         assert_matches_reply(&entries[0], accepted);
