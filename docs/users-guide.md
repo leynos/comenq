@@ -191,8 +191,9 @@ single token continues to work as a pool of one.
 
 Prefer token files over the inline `github_token` setting: an inline token can
 appear in shell history and in the process list. Restrict each token file to
-the account or service user that runs the daemon, for example with mode `0600`
-or `0640` with group ownership by the service group.
+the account or service user that runs the daemon, with mode `0600` owned by
+that account. Do not grant read access to a group that also grants client
+socket access.
 
 To select a token file explicitly, use the `--github-token-file FILE` form:
 
