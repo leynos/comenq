@@ -12,6 +12,7 @@ use std::mem;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tempfile::TempDir;
 use test_support::fixture_fs::{create_dir, write_executable};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -133,7 +134,8 @@ async fn serve(listener: UnixListener, requests: Arc<Mutex<Vec<Request>>>) {
             return;
         };
         let mut bytes = Vec::new();
-        if stream.read_to_end(&mut bytes).await.is_err() {
+        let read = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut bytes));
+        if !matches!(read.await, Ok(Ok(_))) {
             send_error(&mut stream, "fixture failed to read the request").await;
             continue;
         }
@@ -263,6 +265,7 @@ async fn run_bash_example(
     example: &test_support::doc_examples::DocExample,
     fixture: &Fixture,
     stubs: Option<&Path>,
+    envs: &[(&str, &str)],
 ) -> Result<Output, Box<dyn Error>> {
     let path = execution_path(stubs)?;
     let script = format!("set -e\n{}", example.body);
@@ -278,6 +281,7 @@ async fn run_bash_example(
         .env_remove("BASH_ENV")
         .env_remove("COMENQD_QUEUE_PATH")
         .env_remove("XDG_STATE_HOME")
+        .envs(envs.iter().copied())
         .stdin(Stdio::null())
         .current_dir(fixture.working_directory())
         .output()
@@ -289,7 +293,7 @@ pub(super) async fn run_example(
     example: &test_support::doc_examples::DocExample,
     fixture: &Fixture,
 ) -> Result<Output, Box<dyn Error>> {
-    run_bash_example(example, fixture, None).await
+    run_bash_example(example, fixture, None, &[]).await
 }
 
 /// Execute one operational example with stub commands on `PATH`.
@@ -297,6 +301,15 @@ pub(super) async fn run_operational_example(
     example: &test_support::doc_examples::DocExample,
     fixture: &Fixture,
 ) -> Result<Output, Box<dyn Error>> {
+    run_operational_example_with_env(example, fixture, &[]).await
+}
+
+/// Execute one operational example with extra environment variables.
+pub(super) async fn run_operational_example_with_env(
+    example: &test_support::doc_examples::DocExample,
+    fixture: &Fixture,
+    envs: &[(&str, &str)],
+) -> Result<Output, Box<dyn Error>> {
     let stub_directory = fixture.stub_directory()?;
-    run_bash_example(example, fixture, Some(stub_directory.as_path())).await
+    run_bash_example(example, fixture, Some(stub_directory.as_path()), envs).await
 }

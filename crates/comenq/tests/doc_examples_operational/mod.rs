@@ -54,15 +54,20 @@ struct Expected {
 
 impl Expected {
     /// Anchor expectations at the fixture root and home.
-    fn new(root: &Path, home: &Path) -> Self {
+    fn new(root: &Path, home: &Path, queue_path: Option<&Path>) -> Self {
+        let queue_path = queue_path.map_or_else(
+            || {
+                home.join(".local/state/comenq/queue")
+                    .to_string_lossy()
+                    .into_owned()
+            },
+            |path| path.to_string_lossy().into_owned(),
+        );
         Self {
             root: root.to_path_buf(),
             checkout: root.join("comenq"),
             home: home.to_path_buf(),
-            queue_path: home
-                .join(".local/state/comenq/queue")
-                .to_string_lossy()
-                .into_owned(),
+            queue_path,
         }
     }
 
@@ -103,24 +108,38 @@ pub(super) fn expected_invocations(
     root: &Path,
     home: &Path,
 ) -> Vec<StubInvocation> {
-    let expected = Expected::new(root, home);
+    expected_for(example, &Expected::new(root, home, None))
+}
+
+/// Return the exact invocations with an explicit user-service queue path.
+pub(super) fn expected_invocations_with_queue(
+    example: &DocExample,
+    root: &Path,
+    home: &Path,
+    queue_path: &Path,
+) -> Vec<StubInvocation> {
+    expected_for(example, &Expected::new(root, home, Some(queue_path)))
+}
+
+/// Return the exact invocations from an expectation context.
+fn expected_for(example: &DocExample, expected: &Expected) -> Vec<StubInvocation> {
     match example.identifier.as_str() {
         "install-packages-debian"
         | "install-packages-rpm"
         | "install-source"
-        | "verify-install" => install_invocations(&example.identifier, &expected),
+        | "verify-install" => install_invocations(&example.identifier, expected),
         "user-service-install"
         | "user-service-start"
         | "user-service-linger"
         | "foreground-stop"
-        | "foreground-run" => user_service_invocations(&example.identifier, &expected),
+        | "foreground-run" => user_service_invocations(&example.identifier, expected),
         "system-service-install"
         | "system-token-install"
         | "system-restart"
         | "systemd-drop-in-edit"
-        | "systemd-group" => system_service_invocations(&example.identifier, &expected),
+        | "systemd-group" => system_service_invocations(&example.identifier, expected),
         "token-file-flag" | "client-socket" | "metrics-curl" => {
-            client_invocations(&example.identifier, &expected)
+            client_invocations(&example.identifier, expected)
         }
         _ => panic!(
             "no expected invocations for example '{}'",

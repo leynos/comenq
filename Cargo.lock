@@ -411,6 +411,7 @@ dependencies = [
  "clap",
  "comenq-lib",
  "comenq-transport",
+ "comenqd",
  "mockable",
  "rstest",
  "serde",

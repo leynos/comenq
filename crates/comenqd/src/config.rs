@@ -24,6 +24,10 @@ pub use tokens::NamedToken;
 use env_layer::EnvVarsFromEnv;
 use env_layer::{EnvVars, SystemEnvVars, env_overrides, socket_path_defaults};
 
+/// Top-level configuration keys accepted by [`Config`].
+#[cfg(feature = "test-support")]
+pub const CONFIG_KEYS: [&str; 9] = env_layer::ENV_OVERRIDE_FIELDS;
+
 #[cfg(test)]
 use single_token::MAX_GITHUB_TOKEN_FILE_BYTES;
 

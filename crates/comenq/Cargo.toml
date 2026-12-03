@@ -23,11 +23,12 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+comenqd = { path = "../comenqd", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 rstest = { workspace = true }
 tempfile = { workspace = true }
 test-support = { workspace = true }
-toml = "0.8"
+toml = { workspace = true }
 
 [lints]
 workspace = true

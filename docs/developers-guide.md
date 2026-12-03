@@ -303,6 +303,9 @@ operational Bash examples with stubbed privileged commands in a temporary
 directory, and parses the TOML and INI snippets. When adding an example, give
 it a unique identifier and add it to the executable or operational
 classification in that test, so an unclassified example fails the suite.
+`test-support/src/doc_examples/properties.rs` property-tests marker round
+trips, closing-run lengths, duplicate identifiers, and unmarked fences. Run
+those checks with `cargo nextest run -p test-support --lib`.
 
 Pull requests run the suite once. In `ci.yml`'s `build-test` job the coverage
 step selects every workspace target and every feature (`all-targets` and

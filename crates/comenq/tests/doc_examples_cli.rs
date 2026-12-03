@@ -10,8 +10,13 @@ mod doc_examples_support;
 
 use comenq_lib::CommentRequest;
 use comenq_lib::protocol::Request;
-use doc_examples_operational::{expected_invocations, stub_invocations};
-use doc_examples_support::{COMMENT_URL, ENTRY_ID, Fixture, run_example, run_operational_example};
+use doc_examples_operational::{
+    expected_invocations, expected_invocations_with_queue, stub_invocations,
+};
+use doc_examples_support::{
+    COMMENT_URL, ENTRY_ID, Fixture, run_example, run_operational_example,
+    run_operational_example_with_env,
+};
 use std::collections::HashMap;
 use std::error::Error;
 use std::io;
@@ -20,19 +25,6 @@ use test_support::doc_examples::{DocExample, parse};
 use test_support::fixture_fs::read_file;
 
 const USERS_GUIDE: &str = include_str!("../../../docs/users-guide.md");
-
-/// Top-level keys accepted by the daemon configuration schema.
-const KNOWN_CONFIG_KEYS: [&str; 9] = [
-    "github_token",
-    "github_token_file",
-    "github_token_files",
-    "socket_path",
-    "queue_path",
-    "cooldown_period_seconds",
-    "cooldown_flutter_seconds",
-    "restart_min_delay_ms",
-    "github_api_timeout_secs",
-];
 
 /// Examples that execute safely against the fixture daemon.
 const EXECUTABLE: [&str; 5] = [
@@ -223,7 +215,7 @@ fn parse_toml_example(example: &DocExample) -> Result<(), Box<dyn Error>> {
         )
     })?;
     for key in table.keys() {
-        if !KNOWN_CONFIG_KEYS.contains(&key.as_str()) {
+        if !comenqd::config::CONFIG_KEYS.contains(&key.as_str()) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
@@ -346,6 +338,46 @@ async fn exercise_operational_example(example: &DocExample) -> Result<(), Box<dy
     } else {
         validate_configuration_example(example)
     }
+}
+
+#[tokio::test]
+async fn foreground_run_honours_xdg_state_home() -> Result<(), Box<dyn Error>> {
+    let examples = parse(USERS_GUIDE)?;
+    let example = examples
+        .iter()
+        .find(|example| example.identifier == "foreground-run")
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "the foreground-run example is missing",
+            )
+        })?;
+    let fixture = Fixture::new().await?;
+    let state_home = fixture.root().join("state");
+    let state_home_value = state_home.display().to_string();
+    let output = run_operational_example_with_env(
+        example,
+        &fixture,
+        &[("XDG_STATE_HOME", state_home_value.as_str())],
+    )
+    .await?;
+    assert!(
+        output.status.success(),
+        "operational example '{}' failed: {}",
+        example.identifier,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = String::from_utf8(read_file(&fixture.stub_log())?)?;
+    assert_eq!(
+        stub_invocations(&log),
+        expected_invocations_with_queue(
+            example,
+            fixture.root(),
+            &fixture.home(),
+            &state_home.join("comenq/queue"),
+        )
+    );
+    Ok(())
 }
 
 #[tokio::test]
