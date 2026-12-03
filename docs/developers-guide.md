@@ -439,7 +439,7 @@ through `.cargo/config.toml`
 4 failed, in two groups. Three failures are one test,
 `util::join_err_maps_panic_and_cancel::case_2_panicked`, in the `util`,
 `daemon` and `retry_helper` test binaries of `comenqd` (at
-`crates/comenqd/tests/util/mod.rs:305`; the standalone `util` binary has since
+`crates/comenqd/tests/util/mod.rs:309`; the standalone `util` binary has since
 been folded into the other two): it maps a panicking task's `JoinError`, which
 needs the panic to unwind, and Cranelift cannot unwind. The fourth,
 `listener::observability::protocol_and_blocking_store_spans_record_bounded_fields`
