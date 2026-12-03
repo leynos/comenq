@@ -82,7 +82,7 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     let mut index = 0;
     while let Some(line) = lines.get(index) {
         let (depth, content) = split_quote(line);
-        match comment_action(line, &mut in_comment) {
+        match comment_action(&content, &mut in_comment) {
             CommentAction::Inside => {
                 index += 1;
                 continue;
@@ -115,9 +115,9 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     Ok(examples)
 }
 
-/// Report whether a line opens a multiline HTML comment.
-fn opens_comment(line: &str) -> bool {
-    leading_spaces(line) <= MAX_BLOCK_INDENT && is_unclosed_comment(line.trim_start())
+/// Report whether container content opens a multiline HTML comment.
+fn opens_comment(content: &str) -> bool {
+    leading_spaces(content) <= MAX_BLOCK_INDENT && is_unclosed_comment(content.trim_start())
 }
 
 /// Report whether a trimmed line starts an HTML comment it does not close.
@@ -137,16 +137,16 @@ enum CommentAction {
     Process,
 }
 
-/// Classify a line against the current multiline-comment state.
-fn comment_action(line: &str, in_comment: &mut bool) -> CommentAction {
+/// Classify container content against the current multiline-comment state.
+fn comment_action(content: &str, in_comment: &mut bool) -> CommentAction {
     if *in_comment {
-        *in_comment = !line.contains("-->");
+        *in_comment = !content.contains("-->");
         return CommentAction::Inside;
     }
-    if !opens_comment(line) {
+    if !opens_comment(content) {
         return CommentAction::Process;
     }
-    if line.trim_start().starts_with("<!-- tested-example:") {
+    if content.trim_start().starts_with("<!-- tested-example:") {
         return CommentAction::Malformed;
     }
     *in_comment = true;

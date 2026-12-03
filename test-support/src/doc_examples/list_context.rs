@@ -47,6 +47,7 @@ impl ListContext {
         self.empty_item = false;
         let indentation = indentation_columns(line);
         if self.paragraph_open && is_setext_underline(trimmed) {
+            self.close_items_above(indentation);
             self.paragraph_open = false;
             self.after_blank = false;
             return;

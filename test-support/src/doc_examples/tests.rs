@@ -189,11 +189,13 @@ fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
 #[case("- outer\n    - inner\n\n    Paragraph.\n\n      ~~~bash\n      true\n      ~~~\n")]
 #[case(">     ~~~bash\n>     true\n>     ~~~\n")]
 #[case("> - item\n\n>     ~~~bash\n>     true\n>     ~~~\n")]
+#[case("> <!--\n> ~~~bash\n> true\n> ~~~\n> -->\n")]
 #[case("> > - item\n> # Heading\n> >     ~~~bash\n> >     true\n> >     ~~~\n")]
 #[case("-\n\n    ~~~bash\n    true\n    ~~~\n")]
 #[case("-word\n\n    ~~~bash\n    true\n    ~~~\n")]
 #[case("1234567890. ~~~bash\ntrue\n")]
 #[case("Paragraph.\n2. item\n\n    ~~~bash\n    true\n    ~~~\n")]
+#[case("- item\n---\n\n    ~~~bash\n    true\n    ~~~\n")]
 #[case("Paragraph.\n2. ~~~bash\n")]
 #[case("-     - item\n\n      ~~~bash\n      true\n      ~~~\n")]
 fn ignores_indented_code_blocks_without_a_list(#[case] markdown: &str) {
