@@ -35,51 +35,94 @@ impl ListContext {
     pub(super) fn update(&mut self, line: &str) {
         let trimmed = line.trim_start();
         if trimmed.is_empty() {
-            if self.empty_item {
-                // An empty item may begin with one blank line, not two.
-                self.items.pop();
-                self.empty_item = false;
-            }
-            self.after_blank = true;
-            self.paragraph_open = false;
+            self.update_blank();
             return;
         }
         self.empty_item = false;
         let indentation = indentation_columns(line);
-        if self.paragraph_open && is_setext_underline(trimmed) {
-            self.close_items_above(indentation);
-            self.paragraph_open = false;
-            self.after_blank = false;
+        if self.update_setext(trimmed, indentation) {
             return;
         }
-        if indentation <= MAX_BLOCK_INDENT && is_thematic_break(trimmed) {
-            self.close_items_above(indentation);
-            self.after_blank = false;
-            self.paragraph_open = false;
+        if self.update_thematic_break(trimmed, indentation) {
             return;
         }
+        if self.update_markers(line, indentation) {
+            return;
+        }
+        if self.update_indented(indentation) {
+            return;
+        }
+        self.update_text(trimmed, indentation);
+    }
+
+    /// Consume a blank line.
+    fn update_blank(&mut self) {
+        if self.empty_item {
+            // An empty item may begin with one blank line, not two.
+            self.items.pop();
+            self.empty_item = false;
+        }
+        self.after_blank = true;
+        self.paragraph_open = false;
+    }
+
+    /// Consume a Setext heading underline, if this line is one.
+    fn update_setext(&mut self, trimmed: &str, indentation: usize) -> bool {
+        if !self.paragraph_open || !is_setext_underline(trimmed) {
+            return false;
+        }
+        self.close_items_above(indentation);
+        self.paragraph_open = false;
+        self.after_blank = false;
+        true
+    }
+
+    /// Consume a thematic break, if this line is one.
+    fn update_thematic_break(&mut self, trimmed: &str, indentation: usize) -> bool {
+        if indentation > MAX_BLOCK_INDENT || !is_thematic_break(trimmed) {
+            return false;
+        }
+        self.close_items_above(indentation);
+        self.after_blank = false;
+        self.paragraph_open = false;
+        true
+    }
+
+    /// Consume list markers, if this line starts one or more items.
+    fn update_markers(&mut self, line: &str, indentation: usize) -> bool {
         let markers = list_markers(line);
-        if self.can_open_markers(&markers, indentation) {
+        if !self.can_open_markers(&markers, indentation) {
+            return false;
+        }
+        self.close_items_above(indentation);
+        for marker in &markers {
+            self.start_item(marker.content_column, marker.has_content);
+        }
+        self.paragraph_open = markers.last().is_some_and(|marker| marker.has_content);
+        true
+    }
+
+    /// Consume indented content, if this line is indented.
+    fn update_indented(&mut self, indentation: usize) -> bool {
+        if indentation <= MAX_BLOCK_INDENT {
+            return false;
+        }
+        if self.after_blank {
+            // A post-blank line below an inner item closes that item.
             self.close_items_above(indentation);
-            for marker in &markers {
-                self.start_item(marker.content_column, marker.has_content);
-            }
-            self.paragraph_open = markers.last().is_some_and(|marker| marker.has_content);
-            return;
         }
-        if indentation > MAX_BLOCK_INDENT {
-            if self.after_blank {
-                // A post-blank line below an inner item closes that item.
-                self.close_items_above(indentation);
-            }
-            self.after_blank = false;
-            self.paragraph_open = false;
-            return;
-        }
-        if self.after_blank || ends_list_item(trimmed) {
+        self.after_blank = false;
+        self.paragraph_open = false;
+        true
+    }
+
+    /// Consume ordinary text and update the paragraph state.
+    fn update_text(&mut self, trimmed: &str, indentation: usize) {
+        let ends = ends_list_item(trimmed);
+        if self.after_blank || ends {
             self.close_items_above(indentation);
         }
-        self.paragraph_open = !ends_list_item(trimmed);
+        self.paragraph_open = !ends;
         self.after_blank = false;
     }
 
