@@ -1,9 +1,10 @@
 # Users' guide
 
-This guide documents Comenq 0.1.0 for people who install and operate it. It
-covers installation, daemon configuration, and day-to-day use of the `comenqd`
-daemon and the `comenq` client. Comenq queues GitHub pull request comments
-locally and posts them in order, enforcing a cooling-off period between posts.
+This guide documents the Comenq 0.1.0 workspace release for people who install
+and operate it. It covers installation, daemon configuration, and day-to-day
+use of the `comenqd` daemon and the `comenq` client. Comenq queues GitHub pull
+request comments locally and posts them in order, enforcing a cooling-off
+period between posts.
 
 Comenq is pre-1.0 software and is not published on crates.io. Command names,
 configuration keys, and the wire protocol may change between releases. Install
@@ -490,10 +491,13 @@ one-line body summary. Failures also show an error description. Older records
 without a token hash display `--------`. Failed attempts remain queued and are
 retried after a full cooldown.
 
-The daemon stores attempts as JSON Lines in `<queue_path>/history.jsonl`. A
-history write failure is logged and does not stop retries; unreadable lines are
-skipped when the history is read. Pass `-n` or `--limit` to show only the most
-recent attempts while keeping chronological order.
+The daemon stores attempts as JSON Lines in `<queue_path>/history.jsonl`. Each
+record keeps the repository, pull request number, and full comment body after
+the pending entry is removed; `hist` renders only a one-line summary of that
+body. The record stores a SHA-256 hash of the posting token, never the token
+value. A history write failure is logged and does not stop retries; unreadable
+lines are skipped when the history is read. Pass `-n` or `--limit` to show only
+the most recent attempts while keeping chronological order.
 
 ## Diagnose common problems
 
@@ -638,9 +642,8 @@ leaves the queue-order and previous-post constraints in place.
   model, and security posture.
 - [Developer's guide](developers-guide.md) covers the test and release
   workflows for contributors.
-- The migration guides for [0.1.0](migration-0.1.0.md),
+- The repository's migration guides for [0.1.0](migration-0.1.0.md),
   [0.2.0](migration-0.2.0.md), [0.3.0](migration-0.3.0.md), and
-  [0.4.0](migration-0.4.0.md) describe behaviour changes between earlier
-  releases.
+  [0.4.0](migration-0.4.0.md) describe behaviour changes across releases.
 - [Automated cross-platform packaging](automated-cross-platform-packaging.md)
   describes how the Debian and RPM packages are produced.

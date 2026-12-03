@@ -42,12 +42,14 @@ impl Fence {
     /// Report whether `line` closes this fence.
     fn closes(self, line: &str) -> bool {
         let trimmed = line.trim();
-        let mut characters = trimmed.chars();
-        let length = characters
-            .by_ref()
-            .take_while(|character| *character == self.marker)
-            .count();
-        length >= self.length && characters.all(char::is_whitespace)
+        let marker_run = self.marker.to_string().repeat(self.length);
+        let Some(remainder) = trimmed.strip_prefix(&marker_run) else {
+            return false;
+        };
+        remainder
+            .trim_start_matches(self.marker)
+            .chars()
+            .all(char::is_whitespace)
     }
 }
 
@@ -220,6 +222,7 @@ mod tests {
     //! Unit tests for the example contract.
 
     use super::parse;
+    use rstest::rstest;
 
     fn error_message(markdown: &str) -> String {
         match parse(markdown) {
@@ -228,15 +231,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn parses_a_marked_example() {
-        let markdown = concat!(
-            "<!-- tested-example: demo -->\n",
-            "```bash\n",
-            "true\n",
-            "```\n",
-        );
-        let examples = match parse(markdown) {
+    #[rstest]
+    #[case("```", "```")]
+    #[case("~~~", "~~~")]
+    #[case("```", "````")]
+    fn parses_a_marked_example(#[case] opener: &str, #[case] closer: &str) {
+        let markdown = format!("<!-- tested-example: demo -->\n{opener}bash\ntrue\n{closer}\n");
+        let examples = match parse(&markdown) {
             Ok(examples) => examples,
             Err(error) => panic!("expected a valid example: {error}"),
         };
@@ -249,29 +250,42 @@ mod tests {
         assert_eq!(example.body, "true");
     }
 
-    #[test]
-    fn parses_a_tilde_fenced_example() {
-        let markdown = concat!(
+    #[rstest]
+    #[case("```bash\ntrue\n```\n", "no tested-example marker")]
+    #[case("~~~bash\ntrue\n~~~\n", "no tested-example marker")]
+    #[case("<!-- tested-example: demo -->\n```bash\ntrue\n", "not terminated")]
+    #[case(
+        concat!(
             "<!-- tested-example: demo -->\n",
-            "~~~bash\n",
+            "```bash\n",
             "true\n",
-            "~~~\n",
-        );
-        let examples = match parse(markdown) {
-            Ok(examples) => examples,
-            Err(error) => panic!("expected a valid example: {error}"),
-        };
-        let example = match examples.first() {
-            Some(example) => example,
-            None => panic!("expected one example"),
-        };
-        assert_eq!(example.language, "bash");
-        assert_eq!(example.body, "true");
-    }
-
-    #[test]
-    fn rejects_an_unmarked_tilde_fence() {
-        assert!(error_message("~~~bash\ntrue\n~~~\n").contains("no tested-example marker"));
+            "```\n",
+            "<!-- tested-example: demo -->\n",
+            "```bash\n",
+            "true\n",
+            "```\n",
+        ),
+        "duplicate identifier 'demo'"
+    )]
+    #[case(
+        "<!-- tested-example:  -->\n```bash\ntrue\n```\n",
+        "marker has no identifier"
+    )]
+    #[case(
+        "<!-- tested-example: demo -->\n```\ntrue\n```\n",
+        "fence has no language identifier"
+    )]
+    #[case("<!-- tested-example: demo -->\n", "marker is not followed by a fence")]
+    #[case(
+        "<!-- tested-example: demo-->\n```bash\ntrue\n```\n",
+        "malformed tested-example marker"
+    )]
+    #[case(
+        "<!-- tested-example: demo -->\n```bash\ntrue\n```x\n",
+        "not terminated"
+    )]
+    fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
+        assert!(error_message(markdown).contains(diagnostic));
     }
 
     #[test]
@@ -292,65 +306,5 @@ mod tests {
             None => panic!("expected one example"),
         };
         assert_eq!(example.body, "```\ntrue");
-    }
-
-    #[test]
-    fn rejects_an_unmarked_fence() {
-        assert!(error_message("```bash\ntrue\n```\n").contains("no tested-example marker"));
-    }
-
-    #[test]
-    fn rejects_an_unterminated_fence() {
-        assert!(
-            error_message("<!-- tested-example: demo -->\n```bash\ntrue\n")
-                .contains("not terminated")
-        );
-    }
-
-    #[test]
-    fn rejects_a_duplicate_identifier() {
-        let markdown = concat!(
-            "<!-- tested-example: demo -->\n",
-            "```bash\n",
-            "true\n",
-            "```\n",
-            "<!-- tested-example: demo -->\n",
-            "```bash\n",
-            "true\n",
-            "```\n",
-        );
-        assert!(error_message(markdown).contains("duplicate identifier 'demo'"));
-    }
-
-    #[test]
-    fn rejects_an_empty_identifier() {
-        assert!(
-            error_message("<!-- tested-example:  -->\n```bash\ntrue\n```\n")
-                .contains("marker has no identifier")
-        );
-    }
-
-    #[test]
-    fn rejects_a_fence_without_a_language() {
-        assert!(
-            error_message("<!-- tested-example: demo -->\n```\ntrue\n```\n")
-                .contains("fence has no language identifier")
-        );
-    }
-
-    #[test]
-    fn rejects_a_marker_without_a_fence() {
-        assert!(
-            error_message("<!-- tested-example: demo -->\n")
-                .contains("marker is not followed by a fence")
-        );
-    }
-
-    #[test]
-    fn rejects_a_malformed_marker() {
-        assert!(
-            error_message("<!-- tested-example: demo-->\n```bash\ntrue\n```\n")
-                .contains("malformed tested-example marker")
-        );
     }
 }
