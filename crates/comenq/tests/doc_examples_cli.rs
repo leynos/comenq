@@ -7,7 +7,9 @@
 
 use comenq_lib::CommentRequest;
 use comenq_lib::protocol::{AwaitEvent, PendingEntry, Request, Response};
+use std::collections::HashMap;
 use std::error::Error;
+use std::io;
 use std::mem;
 use std::path::Path;
 use std::process::{Output, Stdio};
@@ -33,7 +35,7 @@ const EXECUTABLE: [&str; 5] = [
 ];
 
 /// Examples that document installation, service, or host-network operations.
-const OPERATIONAL: [&str; 18] = [
+const OPERATIONAL: [&str; 19] = [
     "install-packages",
     "install-source",
     "verify-install",
@@ -42,6 +44,7 @@ const OPERATIONAL: [&str; 18] = [
     "token-file-flag",
     "user-service-install",
     "user-service-linger",
+    "foreground-stop",
     "foreground-run",
     "system-token-install",
     "system-token-config",
@@ -93,6 +96,7 @@ impl Drop for Fixture {
 
 /// Reply to one request and record it before the client can observe success.
 async fn serve(listener: UnixListener, requests: Arc<Mutex<Vec<Request>>>) {
+    let mut present = true;
     loop {
         let Ok((mut stream, _)) = listener.accept().await else {
             return;
@@ -104,7 +108,7 @@ async fn serve(listener: UnixListener, requests: Arc<Mutex<Vec<Request>>>) {
         let Ok(request) = serde_json::from_slice::<Request>(&bytes) else {
             continue;
         };
-        let reply = reply_for(&request);
+        let reply = reply_for(&request, &mut present);
         requests
             .lock()
             .expect("lock fixture requests")
@@ -122,18 +126,33 @@ enum Reply {
 }
 
 /// Build the reply for one daemon request.
-fn reply_for(request: &Request) -> Reply {
+fn reply_for(request: &Request, present: &mut bool) -> Reply {
     match request {
         Request::Await { .. } => Reply::Await,
         Request::Put { request, .. } => {
             Reply::OneShot(Box::new(Response::entry(pending_entry(request))))
         }
-        Request::List => Reply::OneShot(Box::new(Response::entries(Vec::new()))),
-        Request::Bump { .. } | Request::Bust { .. } | Request::Del { .. } => {
-            Reply::OneShot(Box::new(Response::ok()))
+        Request::List if *present => {
+            Reply::OneShot(Box::new(Response::entries(vec![seeded_entry()])))
         }
+        Request::List => Reply::OneShot(Box::new(Response::entries(Vec::new()))),
+        Request::Bump { id } | Request::Bust { id } => modify_reply(present, id, false),
+        Request::Del { id } => modify_reply(present, id, true),
         Request::Hist { .. } => Reply::OneShot(Box::new(Response::history(Vec::new(), None))),
     }
+}
+
+/// Reply to a known identifier, optionally removing it.
+fn modify_reply(present: &mut bool, id: &str, remove: bool) -> Reply {
+    if !*present || id != ENTRY_ID {
+        return Reply::OneShot(Box::new(Response::error(format!(
+            "no queued comment has id '{id}'"
+        ))));
+    }
+    if remove {
+        *present = false;
+    }
+    Reply::OneShot(Box::new(Response::ok()))
 }
 
 /// Build the entry echoed for a `put` request.
@@ -145,6 +164,18 @@ fn pending_entry(request: &CommentRequest) -> PendingEntry {
         repo: request.repo.clone(),
         pr_number: request.pr_number,
         body: request.body.clone(),
+    }
+}
+
+/// Build the entry shown by the seeded queue fixture.
+fn seeded_entry() -> PendingEntry {
+    PendingEntry {
+        id: ENTRY_ID.to_owned(),
+        eta_seconds: 0,
+        owner: "owner".to_owned(),
+        repo: "repository".to_owned(),
+        pr_number: 123,
+        body: "body".to_owned(),
     }
 }
 
@@ -218,10 +249,80 @@ fn assert_output(example: &DocExample, output: &Output) {
     match example.identifier.as_str() {
         "await" | "await-capture" => assert_eq!(stdout, format!("{COMMENT_URL}\n")),
         "queue-comment" => assert!(stdout.contains(ENTRY_ID)),
-        "queue-management" => assert!(stdout.contains("No comments queued.")),
+        "queue-management" => assert!(stdout.contains(ENTRY_ID)),
         "hist" => assert!(stdout.contains("No posting history recorded.")),
         _ => panic!("no output assertion for example '{}'", example.identifier),
     }
+}
+
+#[test]
+fn documented_toml_examples_parse() -> Result<(), Box<dyn Error>> {
+    let examples = parse(USERS_GUIDE)?;
+    for example in examples.iter().filter(|example| example.language == "toml") {
+        toml::from_str::<toml::Table>(&example.body).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("example '{}' is invalid TOML: {error}", example.identifier),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn documented_service_drop_in_has_expected_settings() -> Result<(), Box<dyn Error>> {
+    let examples = parse(USERS_GUIDE)?;
+    let example = examples
+        .iter()
+        .find(|example| example.identifier == "systemd-drop-in")
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "the systemd-drop-in example is missing",
+            )
+        })?;
+    let settings = parse_ini(&example.body)?;
+    assert_eq!(settings.get("RuntimeDirectory").copied(), Some("comenq"));
+    assert_eq!(settings.get("RuntimeDirectoryMode").copied(), Some("0750"));
+    assert_eq!(settings.get("StateDirectory").copied(), Some("comenq"));
+    assert_eq!(settings.get("StateDirectoryMode").copied(), Some("0700"));
+    Ok(())
+}
+
+/// Parse the service drop-in's `[Service]` settings.
+fn parse_ini(body: &str) -> Result<HashMap<&str, &str>, io::Error> {
+    let mut settings = HashMap::new();
+    let mut in_service = false;
+    for line in body.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(section) = line
+            .strip_prefix('[')
+            .and_then(|value| value.strip_suffix(']'))
+        {
+            in_service = section == "Service";
+            continue;
+        }
+        if !in_service {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "setting outside [Service]",
+            ));
+        }
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "setting has no '='"))?;
+        settings.insert(key.trim(), value.trim());
+    }
+    if !in_service {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "missing [Service] section",
+        ));
+    }
+    Ok(settings)
 }
 
 #[tokio::test]
