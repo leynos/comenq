@@ -44,7 +44,10 @@ impl ListContext {
             return;
         }
         if indentation > MAX_BLOCK_INDENT {
-            // Indented content belongs to the open item, if there is one.
+            if self.after_blank {
+                // A post-blank line below an inner item closes that item.
+                self.close_items_above(indentation);
+            }
             self.after_blank = false;
             return;
         }

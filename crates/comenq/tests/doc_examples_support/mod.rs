@@ -235,6 +235,11 @@ async fn send_reply(stream: &mut UnixStream, reply: Reply) {
 }
 
 /// Build a child `PATH`, optionally placing a stub directory first.
+///
+/// Operational examples put their stub directory first so the `comenq` stub
+/// shadows the real client binary, as the `verify-install` and `client-socket`
+/// expectations require. Client examples pass no stub directory, so the real
+/// binary directory comes first.
 fn execution_path(extra: Option<&Path>) -> Result<OsString, Box<dyn Error>> {
     let binary = Path::new(env!("CARGO_BIN_EXE_comenq"));
     let binary_directory = binary.parent().expect("binary path has a parent");

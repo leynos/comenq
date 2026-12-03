@@ -21,13 +21,36 @@ fn invocation(command: &str, args: impl Into<String>) -> (String, String) {
 }
 
 /// Return the exact stub invocations a documented example must make.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one exhaustive table of documented stub invocations"
-)]
 pub(super) fn expected_invocations(example: &DocExample, home: &Path) -> Vec<(String, String)> {
     let home = home.to_string_lossy();
     match example.identifier.as_str() {
+        "install-packages-debian"
+        | "install-packages-rpm"
+        | "install-source"
+        | "verify-install" => install_invocations(&example.identifier, &home),
+        "user-service-install"
+        | "user-service-start"
+        | "user-service-linger"
+        | "foreground-stop"
+        | "foreground-run" => user_service_invocations(&example.identifier, &home),
+        "system-service-install"
+        | "system-token-install"
+        | "system-restart"
+        | "systemd-drop-in-edit"
+        | "systemd-group" => system_service_invocations(&example.identifier),
+        "token-file-flag" | "client-socket" | "metrics-curl" => {
+            client_invocations(&example.identifier)
+        }
+        _ => panic!(
+            "no expected invocations for example '{}'",
+            example.identifier
+        ),
+    }
+}
+
+/// Return the installation example's invocations.
+fn install_invocations(identifier: &str, home: &str) -> Vec<(String, String)> {
+    match identifier {
         "install-packages-debian" => vec![invocation(
             "sudo",
             "apt install ./comenq_VERSION_ARCH.deb ./comenqd_VERSION_ARCH.deb",
@@ -53,11 +76,13 @@ pub(super) fn expected_invocations(example: &DocExample, home: &Path) -> Vec<(St
             invocation("comenq", "--help"),
             invocation("comenqd", "--help"),
         ],
-        "token-file-flag" => vec![invocation(
-            "comenqd",
-            "--config /etc/comenqd/config.toml \
-             --github-token-file /run/credentials/comenqd/token",
-        )],
+        _ => panic!("no install invocations for '{identifier}'"),
+    }
+}
+
+/// Return the user-service example's invocations.
+fn user_service_invocations(identifier: &str, home: &str) -> Vec<(String, String)> {
+    match identifier {
         "user-service-install" => vec![
             invocation(
                 "install",
@@ -95,6 +120,13 @@ pub(super) fn expected_invocations(example: &DocExample, home: &Path) -> Vec<(St
                  --github-token-file {home}/.config/comenqd/token"
             ),
         )],
+        _ => panic!("no user-service invocations for '{identifier}'"),
+    }
+}
+
+/// Return the system-service example's invocations.
+fn system_service_invocations(identifier: &str) -> Vec<(String, String)> {
+    match identifier {
         "system-service-install" => vec![
             invocation("sudo", "bash packaging/linux/preinstall.sh"),
             invocation(
@@ -124,14 +156,23 @@ pub(super) fn expected_invocations(example: &DocExample, home: &Path) -> Vec<(St
         ],
         "systemd-drop-in-edit" => vec![invocation("sudo", "systemctl edit comenqd.service")],
         "systemd-group" => vec![invocation("sudo", "usermod -aG comenq USER")],
+        _ => panic!("no system-service invocations for '{identifier}'"),
+    }
+}
+
+/// Return the client and host example's invocations.
+fn client_invocations(identifier: &str) -> Vec<(String, String)> {
+    match identifier {
+        "token-file-flag" => vec![invocation(
+            "comenqd",
+            "--config /etc/comenqd/config.toml \
+             --github-token-file /run/credentials/comenqd/token",
+        )],
         "client-socket" => vec![
             invocation("comenq", "list"),
             invocation("comenq", "--socket /run/comenq/comenq.sock list"),
         ],
         "metrics-curl" => vec![invocation("curl", "http://127.0.0.1:9000/metrics")],
-        _ => panic!(
-            "no expected invocations for example '{}'",
-            example.identifier
-        ),
+        _ => panic!("no client invocations for '{identifier}'"),
     }
 }

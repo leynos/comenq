@@ -42,7 +42,11 @@ impl Fence {
         if length < MIN_FENCE_LENGTH {
             return None;
         }
-        let language = trimmed.get(length..)?.trim();
+        let language = trimmed
+            .get(length..)?
+            .split_whitespace()
+            .next()
+            .unwrap_or_default();
         Some((
             Self {
                 marker,
@@ -97,11 +101,18 @@ fn container_fence(line: &str) -> bool {
     };
     let mut stripped = false;
     loop {
-        let next = strip_quote(rest).or_else(|| strip_list_marker(rest));
+        let indent = leading_spaces(rest);
+        if indent > MAX_BLOCK_INDENT {
+            break;
+        }
+        let Some(candidate) = rest.get(indent..) else {
+            break;
+        };
+        let next = strip_quote(candidate).or_else(|| strip_list_marker(candidate));
         let Some(after) = next else {
             break;
         };
-        rest = after.trim_start();
+        rest = after;
         stripped = true;
     }
     stripped && Fence::opening(rest).is_some()

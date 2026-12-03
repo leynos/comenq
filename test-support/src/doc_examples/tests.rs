@@ -122,6 +122,10 @@ fn parses_a_marked_example(#[case] opener: &str, #[case] closer: &str) {
     "- outer\n    - inner\n\n      ~~~bash\n      true\n      ~~~\n",
     "no tested-example marker"
 )]
+#[case(
+    "- outer\n    - inner\n\n      Paragraph.\n\n      ~~~bash\n      true\n      ~~~\n",
+    "no tested-example marker"
+)]
 fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
     assert!(error_message(markdown).contains(diagnostic));
 }
@@ -134,6 +138,8 @@ fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
 #[case("- item\n> quote\n\n    ~~~bash\n    true\n    ~~~\n")]
 #[case("- item\n\n      ~~~bash\n      true\n      ~~~\n")]
 #[case("- outer\n    - inner\n\n          ~~~bash\n          true\n          ~~~\n")]
+#[case("- outer\n    - inner\n\n    Paragraph.\n\n      ~~~bash\n      true\n      ~~~\n")]
+#[case(">     ~~~bash\n>     true\n>     ~~~\n")]
 fn ignores_indented_code_blocks_without_a_list(#[case] markdown: &str) {
     let examples = match parse(markdown) {
         Ok(examples) => examples,
@@ -180,4 +186,23 @@ fn matches_the_closing_fence_length() {
         None => panic!("expected one example"),
     };
     assert_eq!(example.body, "```\ntrue");
+}
+
+#[test]
+fn uses_the_first_info_string_word_as_the_language() {
+    let markdown = concat!(
+        "<!-- tested-example: demo -->\n",
+        "```bash title=demo\n",
+        "true\n",
+        "```\n",
+    );
+    let examples = match parse(markdown) {
+        Ok(examples) => examples,
+        Err(error) => panic!("expected a valid example: {error}"),
+    };
+    let example = match examples.first() {
+        Some(example) => example,
+        None => panic!("expected one example"),
+    };
+    assert_eq!(example.language, "bash");
 }
