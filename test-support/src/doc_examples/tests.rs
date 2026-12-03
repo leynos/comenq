@@ -181,6 +181,7 @@ fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
 #[case("- outer\n    - inner\n\n          ~~~bash\n          true\n          ~~~\n")]
 #[case("- outer\n    - inner\n\n    Paragraph.\n\n      ~~~bash\n      true\n      ~~~\n")]
 #[case(">     ~~~bash\n>     true\n>     ~~~\n")]
+#[case("> - item\n\n>     ~~~bash\n>     true\n>     ~~~\n")]
 #[case("-\n\n    ~~~bash\n    true\n    ~~~\n")]
 #[case("-word\n\n    ~~~bash\n    true\n    ~~~\n")]
 #[case("1234567890. ~~~bash\ntrue\n")]

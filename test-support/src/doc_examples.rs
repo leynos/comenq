@@ -81,6 +81,8 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     while let Some(line) = lines.get(index) {
         let (depth, content) = split_quote(line);
         let active = if depth == 0 {
+            // An unquoted line closes every open block quote.
+            quote_contexts.clear();
             context.update(line);
             &context
         } else {
