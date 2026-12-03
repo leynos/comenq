@@ -118,12 +118,34 @@ fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
 #[case("    ```bash\n    true\n    ```\n")]
 #[case("    - item\n    ~~~bash\n    true\n    ~~~\n")]
 #[case("- item\n\nParagraph.\n\n    ~~~bash\n    true\n    ~~~\n")]
+#[case("- item\n# Heading\n\n    ~~~bash\n    true\n    ~~~\n")]
+#[case("- item\n\n      ~~~bash\n      true\n      ~~~\n")]
 fn ignores_indented_code_blocks_without_a_list(#[case] markdown: &str) {
     let examples = match parse(markdown) {
         Ok(examples) => examples,
         Err(error) => panic!("expected an indented code block: {error}"),
     };
     assert!(examples.is_empty());
+}
+
+#[test]
+fn removes_the_opening_fence_indentation_from_bodies() {
+    let markdown = concat!(
+        "<!-- tested-example: demo -->\n",
+        "  ```bash\n",
+        "  true\n",
+        "    indented\n",
+        "  ```\n",
+    );
+    let examples = match parse(markdown) {
+        Ok(examples) => examples,
+        Err(error) => panic!("expected a valid example: {error}"),
+    };
+    let example = match examples.first() {
+        Some(example) => example,
+        None => panic!("expected one example"),
+    };
+    assert_eq!(example.body, "true\n  indented");
 }
 
 #[test]

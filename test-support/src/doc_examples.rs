@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
 
+use self::list_context::ListContext;
+
 const MARKER_PREFIX: &str = "<!-- tested-example: ";
 const MARKER_SUFFIX: &str = " -->";
 /// Minimum number of marker characters in a fenced block.
@@ -16,18 +18,21 @@ const MIN_FENCE_LENGTH: usize = 3;
 /// Maximum leading indentation, in columns, for a Markdown block marker.
 const MAX_BLOCK_INDENT: usize = 3;
 
-/// The marker character and run length of a fenced block.
+/// The marker character, run length, and indentation of a fenced block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Fence {
     /// The fence marker, either a backtick or a tilde.
     marker: char,
     /// Number of marker characters in the opening fence.
     length: usize,
+    /// Leading spaces before the opening fence.
+    indent: usize,
 }
 
 impl Fence {
     /// Parse an opening fence and return it with its language identifier.
     fn opening(line: &str) -> Option<(Self, &str)> {
+        let indent = leading_spaces(line);
         let trimmed = fence_line(line)?;
         let marker = trimmed.chars().next()?;
         if marker != '`' && marker != '~' {
@@ -38,7 +43,14 @@ impl Fence {
             return None;
         }
         let language = trimmed.get(length..)?.trim();
-        Some((Self { marker, length }, language))
+        Some((
+            Self {
+                marker,
+                length,
+                indent,
+            },
+            language,
+        ))
     }
 
     /// Report whether `line` closes this fence.
@@ -58,13 +70,24 @@ impl Fence {
     }
 }
 
+/// Count leading spaces.
+fn leading_spaces(line: &str) -> usize {
+    line.chars().take_while(|ch| *ch == ' ').count()
+}
+
 /// Return a fence line after at most three leading spaces.
 fn fence_line(line: &str) -> Option<&str> {
-    let leading_spaces = line.chars().take_while(|ch| *ch == ' ').count();
-    if leading_spaces > MAX_BLOCK_INDENT {
+    let indent = leading_spaces(line);
+    if indent > MAX_BLOCK_INDENT {
         return None;
     }
-    line.get(leading_spaces..)
+    line.get(indent..)
+}
+
+/// Remove up to `indent` leading spaces from a fenced block body line.
+fn strip_fence_indent(line: &str, indent: usize) -> &str {
+    let removable = leading_spaces(line).min(indent);
+    line.get(removable..).unwrap_or(line)
 }
 
 /// Report whether a line opens a fence inside a Markdown container.
@@ -187,7 +210,7 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
         let Some((example, next_index)) =
             parse_marked_example(&lines, index, line, &mut identifiers)?
         else {
-            reject_unmarked_example(line, index, context.in_list)?;
+            reject_unmarked_example(line, index, &context)?;
             index += 1;
             continue;
         };
@@ -197,77 +220,20 @@ pub fn parse(markdown: &str) -> Result<Vec<DocExample>, DocExampleError> {
     Ok(examples)
 }
 
-/// Block state read from the preceding Markdown lines.
-///
-/// A fenced block indented into list-item content only carries the example
-/// contract while the item is open. A blank line followed by unindented text
-/// starts a top-level block, while unindented text without a preceding blank
-/// line may lazily continue the item's paragraph.
-#[derive(Debug, Default)]
-struct ListContext {
-    /// Whether a list item may still contain following lines.
-    in_list: bool,
-    /// Whether a blank line separates the current line from preceding content.
-    after_blank: bool,
-}
-
-impl ListContext {
-    /// Update the context from one Markdown line.
-    fn update(&mut self, line: &str) {
-        let trimmed = line.trim_start();
-        if trimmed.is_empty() {
-            self.after_blank = true;
-            return;
-        }
-        let is_indented = indentation_columns(line) > MAX_BLOCK_INDENT;
-        if !is_indented && strip_list_marker(trimmed).is_some() {
-            self.in_list = true;
-            self.after_blank = false;
-            return;
-        }
-        if line.len() != trimmed.len() {
-            // Indented content belongs to the open item, if there is one.
-            self.after_blank = false;
-            return;
-        }
-        if self.after_blank {
-            // Unindented text after a blank line starts a top-level block.
-            self.in_list = false;
-        }
-        self.after_blank = false;
-    }
-}
-
 /// Reject an unmarked fence, including a list continuation line.
-fn reject_unmarked_example(line: &str, index: usize, in_list: bool) -> Result<(), DocExampleError> {
+fn reject_unmarked_example(
+    line: &str,
+    index: usize,
+    context: &ListContext,
+) -> Result<(), DocExampleError> {
     reject_stray_fence(line, index)?;
-    if in_list && indented_fence(line) {
+    if context.rejects_fence(line) {
         return Err(DocExampleError::new(
             index + 1,
             "fence has no tested-example marker",
         ));
     }
     Ok(())
-}
-
-/// Report whether a line is a fence indented into list-item content.
-fn indented_fence(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    indentation_columns(line) >= 4
-        && (Fence::opening(trimmed).is_some() || container_fence(trimmed))
-}
-
-/// Count leading whitespace in columns, advancing tabs to four-column stops.
-fn indentation_columns(line: &str) -> usize {
-    let mut columns = 0;
-    for character in line.chars() {
-        match character {
-            ' ' => columns += 1,
-            '\t' => columns += 4 - (columns % 4),
-            _ => break,
-        }
-    }
-    columns
 }
 
 /// Parse the marked example starting at `index`, if the line is a marker.
@@ -350,7 +316,7 @@ fn fence_body(
         if fence.closes(line) {
             return Ok((body_lines.join("\n"), index + 1));
         }
-        body_lines.push(*line);
+        body_lines.push(strip_fence_indent(line, fence.indent));
         index += 1;
     }
     Err(DocExampleError::new(
@@ -359,6 +325,7 @@ fn fence_body(
     ))
 }
 
+mod list_context;
 #[cfg(test)]
 mod properties;
 #[cfg(test)]
