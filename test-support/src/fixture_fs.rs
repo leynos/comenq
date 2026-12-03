@@ -60,6 +60,17 @@ pub fn write_executable(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<(
     dir.set_permissions(name, Permissions::from_mode(0o755))
 }
 
+/// Create the directory at `path`.
+///
+/// # Errors
+///
+/// Returns an error if the parent directory cannot be opened or the directory
+/// cannot be created.
+pub fn create_dir(path: &Path) -> io::Result<()> {
+    let (dir, name) = open_parent(path)?;
+    dir.create_dir(name)
+}
+
 /// Read the whole file at `path` into a byte vector.
 ///
 /// # Errors

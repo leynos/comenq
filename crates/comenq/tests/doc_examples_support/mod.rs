@@ -1,0 +1,270 @@
+//! Isolated daemon and command fixtures for the guide-example tests.
+//!
+//! [`Fixture`] binds a Unix socket and answers protocol requests in memory.
+//! Operational examples run in a temporary directory with stubbed privileged
+//! commands, so installation and service snippets cannot modify the host.
+
+use comenq_lib::CommentRequest;
+use comenq_lib::protocol::{AwaitEvent, PendingEntry, Request, Response};
+use std::error::Error;
+use std::ffi::OsString;
+use std::mem;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
+use std::sync::{Arc, Mutex};
+use tempfile::TempDir;
+use test_support::fixture_fs::{create_dir, write_executable};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::process::Command;
+use tokio::task::JoinHandle;
+
+/// URL returned by the fixture's `await` reply.
+pub(super) const COMMENT_URL: &str = "https://github.com/owner/repository/pull/123#issuecomment-1";
+/// Identifier carried by the fixture's seeded queue entry.
+pub(super) const ENTRY_ID: &str = "1a2b3c4d";
+
+/// Logging stub that records its arguments and succeeds.
+const STUB: &str = concat!(
+    "#!/bin/sh\n",
+    "printf '%s %s\\n' \"$0\" \"$*\" >> \"$STUB_LOG\"\n",
+    "exit 0\n",
+);
+
+/// Logging git stub that also creates the checkout directory.
+const GIT_STUB: &str = concat!(
+    "#!/bin/sh\n",
+    "printf '%s %s\\n' \"$0\" \"$*\" >> \"$STUB_LOG\"\n",
+    "mkdir -p comenq\n",
+    "exit 0\n",
+);
+
+/// A fake daemon socket plus the requests it received.
+pub(super) struct Fixture {
+    /// Kept alive so the socket path outlives the test.
+    _directory: TempDir,
+    socket: PathBuf,
+    requests: Arc<Mutex<Vec<Request>>>,
+    server: JoinHandle<()>,
+}
+
+impl Fixture {
+    /// Bind a socket and start a one-connection-at-a-time fake daemon.
+    pub(super) async fn new() -> Result<Self, Box<dyn Error>> {
+        let directory = tempfile::tempdir()?;
+        let socket = directory.path().join("comenq.sock");
+        let listener = UnixListener::bind(&socket)?;
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let server = tokio::spawn(serve(listener, Arc::clone(&requests)));
+        Ok(Self {
+            _directory: directory,
+            socket,
+            requests,
+            server,
+        })
+    }
+
+    /// Take the recorded requests, leaving the shared buffer empty.
+    pub(super) fn take_requests(&self) -> Vec<Request> {
+        mem::take(&mut *self.requests.lock().expect("lock fixture requests"))
+    }
+
+    /// Path to the log written by command stubs.
+    pub(super) fn stub_log(&self) -> PathBuf {
+        self.working_directory().join("stub.log")
+    }
+
+    /// Directory used as the child process's working directory.
+    fn working_directory(&self) -> &Path {
+        self._directory.path()
+    }
+
+    /// Write command stubs into a `bin` subdirectory and return it.
+    fn stub_directory(&self) -> Result<PathBuf, Box<dyn Error>> {
+        let directory = self.working_directory().join("bin");
+        create_dir(&directory)?;
+        for name in [
+            "sudo",
+            "install",
+            "systemctl",
+            "loginctl",
+            "usermod",
+            "apt",
+            "dnf",
+            "make",
+            "curl",
+            "comenq",
+            "comenqd",
+        ] {
+            write_executable(&directory.join(name), STUB)?;
+        }
+        write_executable(&directory.join("git"), GIT_STUB)?;
+        Ok(directory)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+/// Reply to one request and record it before the client can observe success.
+async fn serve(listener: UnixListener, requests: Arc<Mutex<Vec<Request>>>) {
+    let mut present = true;
+    loop {
+        let Ok((mut stream, _)) = listener.accept().await else {
+            return;
+        };
+        let mut bytes = Vec::new();
+        if stream.read_to_end(&mut bytes).await.is_err() {
+            continue;
+        }
+        let Ok(request) = serde_json::from_slice::<Request>(&bytes) else {
+            continue;
+        };
+        let reply = reply_for(&request, &mut present);
+        requests
+            .lock()
+            .expect("lock fixture requests")
+            .push(request);
+        send_reply(&mut stream, reply).await;
+    }
+}
+
+/// The reply shape selected for a request.
+enum Reply {
+    /// A one-shot JSON reply.
+    OneShot(Box<Response>),
+    /// A streaming await reply.
+    Await,
+}
+
+/// Build the reply for one daemon request.
+fn reply_for(request: &Request, present: &mut bool) -> Reply {
+    match request {
+        Request::Await { .. } => Reply::Await,
+        Request::Put { request, .. } => {
+            Reply::OneShot(Box::new(Response::entry(pending_entry(request))))
+        }
+        Request::List if *present => {
+            Reply::OneShot(Box::new(Response::entries(vec![seeded_entry()])))
+        }
+        Request::List => Reply::OneShot(Box::new(Response::entries(Vec::new()))),
+        Request::Bump { id } | Request::Bust { id } => modify_reply(present, id, false),
+        Request::Del { id } => modify_reply(present, id, true),
+        Request::Hist { .. } => Reply::OneShot(Box::new(Response::history(Vec::new(), None))),
+    }
+}
+
+/// Reply to a known identifier, optionally removing it.
+fn modify_reply(present: &mut bool, id: &str, remove: bool) -> Reply {
+    if !*present || id != ENTRY_ID {
+        return Reply::OneShot(Box::new(Response::error(format!(
+            "no queued comment has id '{id}'"
+        ))));
+    }
+    if remove {
+        *present = false;
+    }
+    Reply::OneShot(Box::new(Response::ok()))
+}
+
+/// Build the entry echoed for a `put` request.
+fn pending_entry(request: &CommentRequest) -> PendingEntry {
+    PendingEntry {
+        id: ENTRY_ID.to_owned(),
+        eta_seconds: 0,
+        owner: request.owner.clone(),
+        repo: request.repo.clone(),
+        pr_number: request.pr_number,
+        body: request.body.clone(),
+    }
+}
+
+/// Build the entry shown by the seeded queue fixture.
+fn seeded_entry() -> PendingEntry {
+    PendingEntry {
+        id: ENTRY_ID.to_owned(),
+        eta_seconds: 0,
+        owner: "owner".to_owned(),
+        repo: "repository".to_owned(),
+        pr_number: 123,
+        body: "body".to_owned(),
+    }
+}
+
+/// Write one reply and close the connection.
+async fn send_reply(stream: &mut UnixStream, reply: Reply) {
+    match reply {
+        Reply::OneShot(response) => {
+            if let Ok(bytes) = serde_json::to_vec(&response) {
+                let _ = stream.write_all(&bytes).await;
+            }
+        }
+        Reply::Await => {
+            if let Ok(mut frame) = serde_json::to_vec(&AwaitEvent::Posted {
+                comment_url: COMMENT_URL.to_owned(),
+            }) {
+                frame.push(b'\n');
+                let _ = stream.write_all(&frame).await;
+            }
+        }
+    }
+    let _ = stream.shutdown().await;
+}
+
+/// Build a child `PATH`, optionally placing a stub directory first.
+fn execution_path(extra: Option<&Path>) -> Result<OsString, Box<dyn Error>> {
+    let binary = Path::new(env!("CARGO_BIN_EXE_comenq"));
+    let binary_directory = binary.parent().expect("binary path has a parent");
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let entries = extra
+        .into_iter()
+        .map(|path| path.to_path_buf())
+        .chain(std::iter::once(binary_directory.to_path_buf()))
+        .chain(std::env::split_paths(&inherited));
+    Ok(std::env::join_paths(entries)?)
+}
+
+/// Execute one marked client example against the fixture socket.
+pub(super) async fn run_example(
+    example: &test_support::doc_examples::DocExample,
+    fixture: &Fixture,
+) -> Result<Output, Box<dyn Error>> {
+    let path = execution_path(None)?;
+    let script = format!("set -e\n{}", example.body);
+    Ok(Command::new("bash")
+        .arg("-c")
+        .arg(script)
+        .env("COMENQ_SOCKET", &fixture.socket)
+        .env("PATH", path)
+        .env("RUST_LOG", "off")
+        .env_remove("BASH_ENV")
+        .stdin(Stdio::null())
+        .current_dir(fixture.working_directory())
+        .output()
+        .await?)
+}
+
+/// Execute one operational example with stub commands on `PATH`.
+pub(super) async fn run_operational_example(
+    example: &test_support::doc_examples::DocExample,
+    fixture: &Fixture,
+) -> Result<Output, Box<dyn Error>> {
+    let stub_directory = fixture.stub_directory()?;
+    let path = execution_path(Some(stub_directory.as_path()))?;
+    let script = format!("set -e\n{}", example.body);
+    Ok(Command::new("bash")
+        .arg("-c")
+        .arg(script)
+        .env("COMENQ_SOCKET", &fixture.socket)
+        .env("PATH", path)
+        .env("RUST_LOG", "off")
+        .env("STUB_LOG", fixture.stub_log())
+        .env_remove("BASH_ENV")
+        .stdin(Stdio::null())
+        .current_dir(fixture.working_directory())
+        .output()
+        .await?)
+}

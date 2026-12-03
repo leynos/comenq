@@ -1,31 +1,22 @@
 //! Behavioural checks for the client examples in the users' guide.
 //!
 //! The loader in `test-support` supplies the marked examples. Client commands
-//! are executed against an isolated Unix-socket daemon. Operational examples
-//! that install packages, manage services, or need host networking are listed
-//! explicitly and are not executed.
+//! run against an isolated Unix-socket daemon. Operational examples run in a
+//! temporary directory with stubbed privileged commands, or are validated as
+//! configuration snippets.
 
-use comenq_lib::CommentRequest;
-use comenq_lib::protocol::{AwaitEvent, PendingEntry, Request, Response};
+mod doc_examples_support;
+
+use comenq_lib::protocol::Request;
+use doc_examples_support::{COMMENT_URL, ENTRY_ID, Fixture, run_example, run_operational_example};
 use std::collections::HashMap;
 use std::error::Error;
-use std::ffi::OsString;
 use std::io;
-use std::mem;
-use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
-use std::sync::{Arc, Mutex};
-use tempfile::TempDir;
+use std::process::Output;
 use test_support::doc_examples::{DocExample, parse};
-use test_support::fixture_fs::write_executable;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
-use tokio::process::Command;
-use tokio::task::JoinHandle;
+use test_support::fixture_fs::read_file;
 
 const USERS_GUIDE: &str = include_str!("../../../docs/users-guide.md");
-const COMMENT_URL: &str = "https://github.com/owner/repository/pull/123#issuecomment-1";
-const ENTRY_ID: &str = "1a2b3c4d";
 
 /// Examples that execute safely against the fixture daemon.
 const EXECUTABLE: [&str; 5] = [
@@ -58,253 +49,6 @@ const OPERATIONAL: [&str; 19] = [
     "client-socket",
     "metrics-curl",
 ];
-
-/// A fake daemon socket plus the requests it received.
-struct Fixture {
-    /// Kept alive so the socket path outlives the test.
-    _directory: TempDir,
-    socket: std::path::PathBuf,
-    requests: Arc<Mutex<Vec<Request>>>,
-    server: JoinHandle<()>,
-}
-
-impl Fixture {
-    /// Bind a socket and start a one-connection-at-a-time fake daemon.
-    async fn new() -> Result<Self, Box<dyn Error>> {
-        let directory = tempfile::tempdir()?;
-        let socket = directory.path().join("comenq.sock");
-        let listener = UnixListener::bind(&socket)?;
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let server = tokio::spawn(serve(listener, Arc::clone(&requests)));
-        Ok(Self {
-            _directory: directory,
-            socket,
-            requests,
-            server,
-        })
-    }
-
-    /// Take the recorded requests, leaving the shared buffer empty.
-    fn take_requests(&self) -> Vec<Request> {
-        mem::take(&mut *self.requests.lock().expect("lock fixture requests"))
-    }
-
-    /// Directory used as the child process's working directory.
-    fn working_directory(&self) -> &Path {
-        self._directory.path()
-    }
-
-    /// Write command stubs into the working directory and return it.
-    fn stub_directory(&self) -> Result<PathBuf, Box<dyn Error>> {
-        let directory = self.working_directory();
-        for name in [
-            "sudo",
-            "install",
-            "systemctl",
-            "loginctl",
-            "usermod",
-            "apt",
-            "dnf",
-            "make",
-            "curl",
-            "comenq",
-            "comenqd",
-        ] {
-            write_executable(&directory.join(name), "#!/bin/sh\nexit 0\n")?;
-        }
-        write_executable(
-            &directory.join("git"),
-            "#!/bin/sh\nmkdir -p comenq\nexit 0\n",
-        )?;
-        Ok(directory.to_path_buf())
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        self.server.abort();
-    }
-}
-
-/// Reply to one request and record it before the client can observe success.
-async fn serve(listener: UnixListener, requests: Arc<Mutex<Vec<Request>>>) {
-    let mut present = true;
-    loop {
-        let Ok((mut stream, _)) = listener.accept().await else {
-            return;
-        };
-        let mut bytes = Vec::new();
-        if stream.read_to_end(&mut bytes).await.is_err() {
-            continue;
-        }
-        let Ok(request) = serde_json::from_slice::<Request>(&bytes) else {
-            continue;
-        };
-        let reply = reply_for(&request, &mut present);
-        requests
-            .lock()
-            .expect("lock fixture requests")
-            .push(request);
-        send_reply(&mut stream, reply).await;
-    }
-}
-
-/// The reply shape selected for a request.
-enum Reply {
-    /// A one-shot JSON reply.
-    OneShot(Box<Response>),
-    /// A streaming await reply.
-    Await,
-}
-
-/// Build the reply for one daemon request.
-fn reply_for(request: &Request, present: &mut bool) -> Reply {
-    match request {
-        Request::Await { .. } => Reply::Await,
-        Request::Put { request, .. } => {
-            Reply::OneShot(Box::new(Response::entry(pending_entry(request))))
-        }
-        Request::List if *present => {
-            Reply::OneShot(Box::new(Response::entries(vec![seeded_entry()])))
-        }
-        Request::List => Reply::OneShot(Box::new(Response::entries(Vec::new()))),
-        Request::Bump { id } | Request::Bust { id } => modify_reply(present, id, false),
-        Request::Del { id } => modify_reply(present, id, true),
-        Request::Hist { .. } => Reply::OneShot(Box::new(Response::history(Vec::new(), None))),
-    }
-}
-
-/// Reply to a known identifier, optionally removing it.
-fn modify_reply(present: &mut bool, id: &str, remove: bool) -> Reply {
-    if !*present || id != ENTRY_ID {
-        return Reply::OneShot(Box::new(Response::error(format!(
-            "no queued comment has id '{id}'"
-        ))));
-    }
-    if remove {
-        *present = false;
-    }
-    Reply::OneShot(Box::new(Response::ok()))
-}
-
-/// Build the entry echoed for a `put` request.
-fn pending_entry(request: &CommentRequest) -> PendingEntry {
-    PendingEntry {
-        id: ENTRY_ID.to_owned(),
-        eta_seconds: 0,
-        owner: request.owner.clone(),
-        repo: request.repo.clone(),
-        pr_number: request.pr_number,
-        body: request.body.clone(),
-    }
-}
-
-/// Build the entry shown by the seeded queue fixture.
-fn seeded_entry() -> PendingEntry {
-    PendingEntry {
-        id: ENTRY_ID.to_owned(),
-        eta_seconds: 0,
-        owner: "owner".to_owned(),
-        repo: "repository".to_owned(),
-        pr_number: 123,
-        body: "body".to_owned(),
-    }
-}
-
-/// Write one reply and close the connection.
-async fn send_reply(stream: &mut UnixStream, reply: Reply) {
-    match reply {
-        Reply::OneShot(response) => {
-            if let Ok(bytes) = serde_json::to_vec(&response) {
-                let _ = stream.write_all(&bytes).await;
-            }
-        }
-        Reply::Await => {
-            if let Ok(mut frame) = serde_json::to_vec(&AwaitEvent::Posted {
-                comment_url: COMMENT_URL.to_owned(),
-            }) {
-                frame.push(b'\n');
-                let _ = stream.write_all(&frame).await;
-            }
-        }
-    }
-    let _ = stream.shutdown().await;
-}
-
-/// Build a child `PATH`, optionally placing a stub directory first.
-fn execution_path(extra: Option<&Path>) -> Result<OsString, Box<dyn Error>> {
-    let binary = Path::new(env!("CARGO_BIN_EXE_comenq"));
-    let binary_directory = binary.parent().expect("binary path has a parent");
-    let inherited = std::env::var_os("PATH").unwrap_or_default();
-    let entries = extra
-        .into_iter()
-        .map(|path| path.to_path_buf())
-        .chain(std::iter::once(binary_directory.to_path_buf()))
-        .chain(std::env::split_paths(&inherited));
-    Ok(std::env::join_paths(entries)?)
-}
-
-/// Execute one marked client example against the fixture socket.
-async fn run_example(example: &DocExample, fixture: &Fixture) -> Result<Output, Box<dyn Error>> {
-    let path = execution_path(None)?;
-    Ok(Command::new("bash")
-        .arg("-c")
-        .arg(&example.body)
-        .env("COMENQ_SOCKET", &fixture.socket)
-        .env("PATH", path)
-        .env("RUST_LOG", "off")
-        .stdin(Stdio::null())
-        .current_dir(fixture.working_directory())
-        .output()
-        .await?)
-}
-
-/// Execute one operational example with stub commands on `PATH`.
-async fn run_operational_example(
-    example: &DocExample,
-    fixture: &Fixture,
-) -> Result<Output, Box<dyn Error>> {
-    let stub_directory = fixture.stub_directory()?;
-    let path = execution_path(Some(stub_directory.as_path()))?;
-    Ok(Command::new("bash")
-        .arg("-c")
-        .arg(&example.body)
-        .env("COMENQ_SOCKET", &fixture.socket)
-        .env("PATH", path)
-        .env("RUST_LOG", "off")
-        .stdin(Stdio::null())
-        .current_dir(fixture.working_directory())
-        .output()
-        .await?)
-}
-
-/// Validate a non-Bash operational example through its parser.
-fn validate_configuration_example(example: &DocExample) -> Result<(), Box<dyn Error>> {
-    match example.language.as_str() {
-        "toml" => {
-            toml::from_str::<toml::Table>(&example.body).map_err(|error| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("example '{}' is invalid TOML: {error}", example.identifier),
-                )
-            })?;
-        }
-        "ini" => {
-            parse_ini(&example.body)?;
-        }
-        language => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "example '{}' has unsupported language '{language}'",
-                    example.identifier
-                ),
-            )
-            .into());
-        }
-    }
-    Ok(())
-}
 
 /// Return the protocol operations a documented example must send.
 fn expected_labels(identifier: &str) -> Vec<&'static str> {
@@ -340,6 +84,34 @@ fn assert_output(example: &DocExample, output: &Output) {
         "hist" => assert!(stdout.contains("No posting history recorded.")),
         _ => panic!("no output assertion for example '{}'", example.identifier),
     }
+}
+
+/// Validate a non-Bash operational example through its parser.
+fn validate_configuration_example(example: &DocExample) -> Result<(), Box<dyn Error>> {
+    match example.language.as_str() {
+        "toml" => {
+            toml::from_str::<toml::Table>(&example.body).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("example '{}' is invalid TOML: {error}", example.identifier),
+                )
+            })?;
+        }
+        "ini" => {
+            parse_ini(&example.body)?;
+        }
+        language => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "example '{}' has unsupported language '{language}'",
+                    example.identifier
+                ),
+            )
+            .into());
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -428,21 +200,37 @@ async fn exercise_client_example(example: &DocExample) -> Result<(), Box<dyn Err
     Ok(())
 }
 
+/// Exercise one operational Bash example with stubbed privileged commands.
+async fn exercise_operational_bash(example: &DocExample) -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new().await?;
+    let output = run_operational_example(example, &fixture).await?;
+    assert!(
+        output.status.success(),
+        "operational example '{}' failed: {}",
+        example.identifier,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_stub_arguments(example, &fixture)?;
+    Ok(())
+}
+
+/// Assert the arguments a stubbed example passes to its command.
+fn assert_stub_arguments(example: &DocExample, fixture: &Fixture) -> Result<(), Box<dyn Error>> {
+    if example.identifier == "client-socket" {
+        let log = String::from_utf8(read_file(&fixture.stub_log())?)?;
+        assert!(log.contains("comenq list"));
+        assert!(log.contains("--socket /run/comenq/comenq.sock list"));
+    }
+    Ok(())
+}
+
 /// Exercise one operational example with stubs or content validation.
 async fn exercise_operational_example(example: &DocExample) -> Result<(), Box<dyn Error>> {
     if example.language == "bash" {
-        let fixture = Fixture::new().await?;
-        let output = run_operational_example(example, &fixture).await?;
-        assert!(
-            output.status.success(),
-            "operational example '{}' failed: {}",
-            example.identifier,
-            String::from_utf8_lossy(&output.stderr)
-        );
+        exercise_operational_bash(example).await
     } else {
-        validate_configuration_example(example)?;
+        validate_configuration_example(example)
     }
-    Ok(())
 }
 
 #[tokio::test]

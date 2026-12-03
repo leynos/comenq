@@ -65,6 +65,44 @@ fn fence_line(line: &str) -> Option<&str> {
     line.get(leading_spaces..)
 }
 
+/// Report whether a line opens a fence inside a Markdown container.
+fn container_fence(line: &str) -> bool {
+    let Some(mut rest) = fence_line(line) else {
+        return false;
+    };
+    let mut stripped = false;
+    loop {
+        let next = strip_quote(rest).or_else(|| strip_list_marker(rest));
+        let Some(after) = next else {
+            break;
+        };
+        rest = after.trim_start();
+        stripped = true;
+    }
+    stripped && Fence::opening(rest).is_some()
+}
+
+/// Strip one block-quote marker and its optional space.
+fn strip_quote(line: &str) -> Option<&str> {
+    let after = line.strip_prefix('>')?;
+    Some(after.strip_prefix(' ').unwrap_or(after))
+}
+
+/// Strip one unordered or ordered list marker and its following space.
+fn strip_list_marker(line: &str) -> Option<&str> {
+    let mut characters = line.chars();
+    let first = characters.next()?;
+    if matches!(first, '-' | '*' | '+') {
+        return line.get(1..)?.strip_prefix(' ');
+    }
+    if !first.is_ascii_digit() {
+        return None;
+    }
+    let digits = line.chars().take_while(|ch| ch.is_ascii_digit()).count();
+    let rest = line.get(digits..)?;
+    rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") "))
+}
+
 /// One fenced example from a Markdown document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocExample {
@@ -186,7 +224,7 @@ fn parse_marked_example(
 
 /// Reject a fence or malformed marker that has no preceding example marker.
 fn reject_stray_fence(line: &str, index: usize) -> Result<(), DocExampleError> {
-    if Fence::opening(line).is_some() {
+    if Fence::opening(line).is_some() || container_fence(line) {
         return Err(DocExampleError::new(
             index + 1,
             "fence has no tested-example marker",
@@ -301,6 +339,8 @@ mod tests {
         "<!-- tested-example: demo -->\n```bash\ntrue\n    ```\n",
         "not terminated"
     )]
+    #[case("> ~~~bash\n> true\n> ~~~\n", "no tested-example marker")]
+    #[case("1. ~~~bash\n   true\n   ~~~\n", "no tested-example marker")]
     fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
         assert!(error_message(markdown).contains(diagnostic));
     }
