@@ -1,4 +1,10 @@
 //! Unit tests for the example contract.
+//!
+//! The rejection tables cover unmarked, unterminated, malformed, duplicate,
+//! and empty examples, including fences in lists, block quotes, comments, and
+//! Setext headings. The acceptance cases cover indented code, inline code
+//! spans, and fence body extraction. Every case calls `super::parse`, the unit
+//! under test; generated cases live in `properties.rs`.
 
 use super::parse;
 use rstest::rstest;

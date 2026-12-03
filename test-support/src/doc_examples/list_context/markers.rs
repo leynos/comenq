@@ -1,4 +1,11 @@
 //! Parse list markers and their separators.
+//!
+//! `list_context.rs` uses `list_markers` and `ListMarker` to find the items
+//! that start a line or its content, including nested items on the same line.
+//! The recognized forms are unordered `-`, `*`, and `+` markers, and ordered
+//! `1.` or `1)` markers with one to nine digits. A space or tab separates the
+//! marker from its content; a bare marker is an empty item.
+//! `consume_whitespace` is shared with the context's column calculations.
 
 use std::iter::Peekable;
 use std::str::Chars;

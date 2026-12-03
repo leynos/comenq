@@ -1,4 +1,8 @@
 //! Property tests for the documented-example parser.
+//!
+//! The properties cover marker round trips, closing-fence length control,
+//! duplicate identifiers, and unmarked fences. Each runs against
+//! `super::parse`, complementing the `rstest` cases in `tests.rs`.
 
 use proptest::prelude::*;
 

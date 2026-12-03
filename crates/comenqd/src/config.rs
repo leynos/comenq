@@ -1,7 +1,9 @@
 //! Configuration loading for the Comenqd daemon.
 //!
 //! The configuration is stored in `/etc/comenqd/config.toml`. Values may be
-//! overridden by environment variables using the `COMENQD_` prefix.
+//! overridden by environment variables using the `COMENQD_` prefix. Under the
+//! `test-support` feature, `CONFIG_KEYS` exposes the accepted top-level keys
+//! to the documentation-example tests.
 
 use clap::Parser;
 use mockable::{DefaultEnv, Env};

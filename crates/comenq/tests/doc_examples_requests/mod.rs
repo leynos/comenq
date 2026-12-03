@@ -1,4 +1,9 @@
 //! Request-content assertions for the guide's client examples.
+//!
+//! `assert_requests` checks the two `put` requests (including the `--now`
+//! flag), the list/bump/bust/delete sequence, the await identifier, and the
+//! default and explicit history limits. `doc_examples_cli.rs` calls it after
+//! running each example against the fixture daemon.
 
 use comenq_lib::CommentRequest;
 use comenq_lib::protocol::Request;

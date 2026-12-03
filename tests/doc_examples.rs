@@ -1,4 +1,9 @@
 //! Contract tests for the examples shipped in the users' guide.
+//!
+//! The test loads `docs/users-guide.md` through
+//! `test_support::doc_examples::parse`, requires every fenced block to carry a
+//! unique marker, and runs `bash -n` on each Bash example. The client and
+//! operational examples are exercised by the `comenq` test crate.
 
 use std::process::Command;
 use test_support::doc_examples::parse;

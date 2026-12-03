@@ -5,6 +5,10 @@
 //! `cap_std::fs::Dir` handle and perform the operation through it, so test
 //! code needs no ambient `std::fs` calls. The ambient authority is requested
 //! here, once, rather than scattered through the tests.
+//!
+//! `write_file` and `write_executable` stage content, `create_dir` creates a
+//! fixture directory, and `read_file`, `list_dir`, and `permission_bits`
+//! support assertions.
 
 use std::{
     io,
