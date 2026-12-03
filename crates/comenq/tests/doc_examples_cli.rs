@@ -44,9 +44,9 @@ const OPERATIONAL: [&str; 20] = [
     "system-token-install",
     "system-token-config",
     "system-restart",
+    "system-service-install",
     "systemd-drop-in-edit",
     "systemd-drop-in",
-    "systemd-drop-in-restart",
     "systemd-group",
     "client-socket",
     "metrics-curl",
@@ -305,6 +305,21 @@ fn expected_invocations(example: &DocExample) -> Vec<(String, String)> {
                  --github-token-file {home}/.config/comenqd/token"
             ),
         )],
+        "system-service-install" => vec![
+            invocation("sudo", "bash packaging/linux/preinstall.sh"),
+            invocation(
+                "sudo",
+                "install -Dm644 packaging/linux/comenqd.service \
+                 /etc/systemd/system/comenqd.service",
+            ),
+            invocation(
+                "sudo",
+                "install -Dm644 packaging/config/comenqd.toml \
+                 /etc/comenqd/config.toml",
+            ),
+            invocation("sudo", "systemctl daemon-reload"),
+            invocation("sudo", "systemctl enable comenqd.service"),
+        ],
         "system-token-install" => vec![
             invocation("sudo", "install -d -m 750 -o root -g comenq /etc/comenqd"),
             invocation(
@@ -318,9 +333,6 @@ fn expected_invocations(example: &DocExample) -> Vec<(String, String)> {
             invocation("sudo", "journalctl -u comenqd.service --since today"),
         ],
         "systemd-drop-in-edit" => vec![invocation("sudo", "systemctl edit comenqd.service")],
-        "systemd-drop-in-restart" => {
-            vec![invocation("sudo", "systemctl restart comenqd.service")]
-        }
         "systemd-group" => vec![invocation("sudo", "usermod -aG comenq USER")],
         "client-socket" => vec![
             invocation("comenq", "list"),

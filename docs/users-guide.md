@@ -18,10 +18,16 @@ client can run manually, but the packaged services need systemd. Posting
 comments needs a GitHub token with write access to pull requests in every
 target repository.
 
-A published release provides Debian (`.deb`) and RPM (`.rpm`) packages for
-`comenq` and `comenqd`. Download both packages for the host architecture from
-the same GitHub release, then install them with the distribution tool. Replace
-the placeholders with the downloaded filenames.
+Comenq does not yet publish a release, so no release package is available.
+Build from source below until a release is published. When a release is
+published, it provides Debian (`.deb`) and RPM (`.rpm`) packages for `comenq`
+and `comenqd`. Download both packages for the host architecture from the same
+GitHub release, then install them with the distribution tool; replace the
+placeholders with the downloaded filenames.
+
+The packages install the binaries, their manual pages, and the licence. They do
+not install the systemd units, configuration, or service account; the service
+sections below install those from a checkout.
 
 On Debian or Ubuntu:
 
@@ -36,12 +42,6 @@ On Fedora, Rocky Linux, or another RPM-based distribution:
 ```bash
 sudo dnf install ./comenq-VERSION.ARCH.rpm ./comenqd-VERSION.ARCH.rpm
 ```
-
-The `comenqd` package creates the `comenq` system user and group, installs the
-`comenqd.service` unit, and installs `/etc/comenqd/config.toml`. Its
-post-install script enables and starts the service. The service cannot start
-until a GitHub token is configured; see Supply GitHub tokens and Run the daemon
-as a system service.
 
 Building from source needs a Rust toolchain. The repository's
 `rust-toolchain.toml` pins a dated nightly, which `rustup` selects
@@ -224,6 +224,11 @@ systemctl --user enable --now comenqd.service
 systemctl --user status comenqd.service
 ```
 
+The user unit runs `%h/.local/bin/comenqd`. The source build above installs the
+daemon there. If `comenqd` came from a package at `/usr/bin/comenqd`, change
+the unit's `ExecStart` to `/usr/bin/comenqd`, or install a source-built binary
+at `~/.local/bin/comenqd`.
+
 The packaged configuration reads the token from the systemd credential provided
 by the unit's `LoadCredential=token:%h/.config/comenqd/token` directive. Change
 the source path in `LoadCredential` if the token is stored elsewhere. systemd
@@ -273,35 +278,30 @@ systemd-provisioned `RuntimeDirectory`.
 
 ## Run the daemon as a system service
 
-Installing the `comenqd` package creates the `comenq` system user and group,
-prepares `/var/lib/comenq`, and installs `/etc/comenqd/config.toml`. The
-post-install script enables and starts `comenqd.service`. Configure a token
-readable by the `comenq` user, and set its path in `/etc/comenqd/config.toml`:
+The `comenqd` package installs `/usr/bin/comenqd`, its manual page, and the
+licence. It does not create the service account, install the unit, or install
+the configuration. From a checkout of the matching release, run the
+repository's pre-install script, install the unit and default configuration,
+and enable the service:
 
-<!-- tested-example: system-token-install -->
+<!-- tested-example: system-service-install -->
 ```bash
-sudo install -d -m 750 -o root -g comenq /etc/comenqd
-sudo install -m 640 -o root -g comenq /path/to/token /etc/comenqd/token
+sudo bash packaging/linux/preinstall.sh
+sudo install -Dm644 packaging/linux/comenqd.service \
+  /etc/systemd/system/comenqd.service
+sudo install -Dm644 packaging/config/comenqd.toml \
+  /etc/comenqd/config.toml
+sudo systemctl daemon-reload
+sudo systemctl enable comenqd.service
 ```
 
-<!-- tested-example: system-token-config -->
-```toml
-github_token_file = "/etc/comenqd/token"
-```
+The unit runs `/usr/bin/comenqd`. A source build in `~/.local/bin` must be
+installed there instead, or `ExecStart` changed to its path, before the service
+starts.
 
-Then restart the service so it loads the new configuration, and read the log:
-
-<!-- tested-example: system-restart -->
-```bash
-sudo systemctl restart comenqd.service
-sudo systemctl status comenqd.service
-sudo journalctl -u comenqd.service --since today
-```
-
-The packaged system unit runs with `ProtectSystem=strict`, which makes most of
-the host file system read-only. The system unit in this repository does not
-provision its runtime or state directories. If the installed package does not
-already do so, add a drop-in:
+The unit runs with `ProtectSystem=strict`, which makes most of the host file
+system read-only. The unit in this repository does not provision its runtime or
+state directories. Add a drop-in before the first start:
 
 <!-- tested-example: systemd-drop-in-edit -->
 ```bash
@@ -315,14 +315,6 @@ RuntimeDirectory=comenq
 RuntimeDirectoryMode=0750
 StateDirectory=comenq
 StateDirectoryMode=0700
-```
-
-After saving the drop-in, restart the service so the new directory settings
-apply:
-
-<!-- tested-example: systemd-drop-in-restart -->
-```bash
-sudo systemctl restart comenqd.service
 ```
 
 `RuntimeDirectory` creates `/run/comenq` for the default socket and removes it
@@ -341,6 +333,29 @@ sudo usermod -aG comenq USER
 
 Users outside the group cannot use the system socket; they can run their own
 daemon as a user service instead.
+
+Configure a token readable by the `comenq` user, and set its path in
+`/etc/comenqd/config.toml`:
+
+<!-- tested-example: system-token-install -->
+```bash
+sudo install -d -m 750 -o root -g comenq /etc/comenqd
+sudo install -m 640 -o root -g comenq /path/to/token /etc/comenqd/token
+```
+
+<!-- tested-example: system-token-config -->
+```toml
+github_token_file = "/etc/comenqd/token"
+```
+
+Then start the service so it loads the configuration, and read the log:
+
+<!-- tested-example: system-restart -->
+```bash
+sudo systemctl restart comenqd.service
+sudo systemctl status comenqd.service
+sudo journalctl -u comenqd.service --since today
+```
 
 ## Connect the client
 
