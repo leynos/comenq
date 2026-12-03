@@ -36,14 +36,15 @@ as a system service.
 
 Building from source needs a Rust toolchain. The repository's
 `rust-toolchain.toml` pins a dated nightly, which `rustup` selects
-automatically inside the checkout. Build optimized binaries with
-`make release`, then install them:
+automatically inside the checkout. Build each optimized binary with the
+Makefile; it builds one binary per invocation:
 
 <!-- tested-example: install-source -->
 ```bash
 git clone https://github.com/leynos/comenq.git
 cd comenq
-make release
+make release APP=comenq
+make release APP=comenqd
 install -Dm755 target/release/comenq ~/.local/bin/comenq
 install -Dm755 target/release/comenqd ~/.local/bin/comenqd
 ```
@@ -57,7 +58,8 @@ comenq --help
 comenqd --help
 ```
 
-`make build` produces debug binaries under `target/debug/` for development.
+`make build` produces a debug binary under `target/debug/`; set `APP=comenqd`
+to build the daemon.
 
 ## Understand the daemon and the queue
 
@@ -122,8 +124,8 @@ installation exports several casings of one variable, the documented upper-case
 spelling supplies the value, so the result does not depend on hash or
 enumeration order.
 
-A minimal configuration file might contain only the settings that differ from
-the defaults:
+A configuration file can set any subset of the settings; omitted values use the
+defaults:
 
 <!-- tested-example: config-file -->
 ```toml
@@ -139,8 +141,9 @@ The configuration file must exist, even when every setting uses a default. For
 a manual run, create an empty file or copy `packaging/config/comenqd.toml`.
 
 Logging is controlled by the `RUST_LOG` environment variable using `tracing`
-filter syntax, for example `RUST_LOG=debug comenqd`. The daemon writes logs to
-standard output; the packaged units pass them to the systemd journal.
+filter syntax, for example
+`RUST_LOG=debug comenqd --config /etc/comenqd/config.toml`. The daemon writes
+logs to standard output; the packaged units pass them to the systemd journal.
 
 ## Supply GitHub tokens
 
@@ -487,9 +490,9 @@ The daemon does not start:
 
 - A missing configuration file is an error even when every setting uses a
   default. Create the file or pass `--config` with an existing path.
-- The daemon resolves tokens at startup. Check that exactly one intended token
-  source is configured, that every selected file is readable and non-empty, and
-  that no file exceeds 64 KiB.
+- The daemon resolves tokens at startup. Check that the intended token source
+  is configured, that every selected file is readable and non-empty, and that
+  no file exceeds 64 KiB.
 - If several token sources are configured, confirm the precedence described in
   Supply GitHub tokens.
 
