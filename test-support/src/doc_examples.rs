@@ -218,8 +218,21 @@ fn reject_unmarked_example(line: &str, index: usize, in_list: bool) -> Result<()
 /// Report whether a line is a fence indented into list-item content.
 fn indented_fence(line: &str) -> bool {
     let trimmed = line.trim_start();
-    let indentation = line.len().saturating_sub(trimmed.len());
-    indentation >= 4 && (Fence::opening(trimmed).is_some() || container_fence(trimmed))
+    indentation_columns(line) >= 4
+        && (Fence::opening(trimmed).is_some() || container_fence(trimmed))
+}
+
+/// Count leading whitespace in columns, advancing tabs to four-column stops.
+fn indentation_columns(line: &str) -> usize {
+    let mut columns = 0;
+    for character in line.chars() {
+        match character {
+            ' ' => columns += 1,
+            '\t' => columns += 4 - (columns % 4),
+            _ => break,
+        }
+    }
+    columns
 }
 
 /// Parse the marked example starting at `index`, if the line is a marker.
