@@ -12,17 +12,18 @@ use super::{Fence, MAX_BLOCK_INDENT, container_fence};
 
 /// Block state read from the preceding Markdown lines.
 ///
-/// An unindented heading or a blank line followed by unindented text starts a
-/// top-level block, while other unindented text without a preceding blank line
-/// may lazily continue the item's paragraph.
+/// The content columns of the open items form a stack, so a dedented line
+/// closes the nested items above it and a fence is judged against the innermost
+/// item that still contains it. A blank line followed by unindented text, or an
+/// unindented heading or block quote, starts a top-level block; other
+/// unindented text without a preceding blank line may lazily continue the
+/// item's paragraph.
 #[derive(Debug, Default)]
 pub(super) struct ListContext {
-    /// Whether a list item may still contain following lines.
-    in_list: bool,
+    /// Content columns of the open list items, outermost first.
+    items: Vec<usize>,
     /// Whether a blank line separates the current line from preceding content.
     after_blank: bool,
-    /// Column where the open list item's content begins.
-    content_column: usize,
 }
 
 impl ListContext {
@@ -33,50 +34,67 @@ impl ListContext {
             self.after_blank = true;
             return;
         }
-        let is_indented = indentation_columns(line) > MAX_BLOCK_INDENT;
-        if !is_indented {
-            if let Some(content_column) = list_content_column(line) {
-                self.start_item(content_column);
-                return;
-            }
-            if starts_top_level_block(trimmed) {
-                self.in_list = false;
-                self.after_blank = false;
-                return;
-            }
-        } else if self.in_list
-            && let Some(content_column) = list_content_column(line)
+        let indentation = indentation_columns(line);
+        if let Some(content_column) = list_content_column(line)
+            && self.can_start_item(indentation)
         {
-            self.start_item(content_column);
+            self.close_items_above(indentation);
+            self.items.push(content_column);
+            self.after_blank = false;
             return;
         }
-        if line.len() != trimmed.len() {
+        if indentation > MAX_BLOCK_INDENT {
             // Indented content belongs to the open item, if there is one.
             self.after_blank = false;
             return;
         }
-        if self.after_blank {
-            // Unindented text after a blank line starts a top-level block.
-            self.in_list = false;
+        if self.after_blank || ends_list_item(trimmed) {
+            self.close_items_above(indentation);
         }
         self.after_blank = false;
     }
 
-    /// Report whether `line` is an unmarked fence inside the open item.
+    /// Report whether `line` is an unmarked fence inside an open item.
     pub(super) fn rejects_fence(&self, line: &str) -> bool {
-        self.in_list && indented_fence(line, self.content_column)
+        let indentation = indentation_columns(line);
+        let Some(content_column) = self.item_column(indentation) else {
+            return false;
+        };
+        indented_fence(line, indentation, content_column)
     }
 
-    /// Record the start of a list item at `content_column`.
-    fn start_item(&mut self, content_column: usize) {
-        self.in_list = true;
-        self.content_column = content_column;
-        self.after_blank = false;
+    /// Report whether a marker at `indentation` begins a list item.
+    fn can_start_item(&self, indentation: usize) -> bool {
+        match self.item_column(indentation) {
+            Some(content_column) => indentation < content_column + 4,
+            None => indentation <= MAX_BLOCK_INDENT,
+        }
+    }
+
+    /// Return the innermost open item content column containing `indentation`.
+    fn item_column(&self, indentation: usize) -> Option<usize> {
+        self.items
+            .iter()
+            .rev()
+            .copied()
+            .find(|column| *column <= indentation)
+    }
+
+    /// Close every open item that does not contain `indentation`.
+    fn close_items_above(&mut self, indentation: usize) {
+        while matches!(self.items.last(), Some(&column) if column > indentation) {
+            self.items.pop();
+        }
     }
 }
 
-/// Report whether an unindented line starts a block that ends a list item.
-fn starts_top_level_block(line: &str) -> bool {
+/// Report whether a line starts a block that cannot continue a paragraph.
+fn ends_list_item(line: &str) -> bool {
+    is_atx_heading(line) || line.starts_with('>')
+}
+
+/// Report whether a line is an ATX heading.
+fn is_atx_heading(line: &str) -> bool {
     let hashes = line
         .chars()
         .take_while(|character| *character == '#')
@@ -150,12 +168,10 @@ fn consume_content_column(
     Some(content_column)
 }
 
-/// Report whether a line is a fence inside the open list item.
-fn indented_fence(line: &str, content_column: usize) -> bool {
+/// Report whether a line is a fence inside the item at `content_column`.
+fn indented_fence(line: &str, indentation: usize, content_column: usize) -> bool {
     let trimmed = line.trim_start();
-    let indentation = indentation_columns(line);
-    indentation >= content_column
-        && indentation < content_column + 4
+    indentation < content_column + 4
         && (Fence::opening(trimmed).is_some() || container_fence(trimmed))
 }
 

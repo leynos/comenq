@@ -303,9 +303,10 @@ sudo systemctl daemon-reload
 sudo systemctl enable comenqd.service
 ```
 
-The unit runs `/usr/bin/comenqd`. A source build in `~/.local/bin` must be
-installed there instead, or `ExecStart` changed to its path, before the service
-starts.
+The unit runs `/usr/bin/comenqd`. Install a source-built binary there instead.
+If `ExecStart` points elsewhere, the `comenq` service account must be able to
+traverse every parent directory and execute the binary; a home directory with
+mode `0700` blocks that access.
 
 The unit runs with `ProtectSystem=strict`, which makes most of the host file
 system read-only. The unit in this repository does not provision its runtime or
