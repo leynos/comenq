@@ -104,7 +104,8 @@ async fn wait_for_retry_deadline(
 ///
 /// `wait` is the time left until the head entry becomes due. A queue change
 /// wakes the worker early, and the worker recomputes the due time on the next
-/// iteration. Returns `true` only when shutdown was requested while waiting.
+/// iteration. Returns `true` when the shutdown channel signals a change or
+/// closes, and `false` when the entry becomes due or the queue changes.
 async fn wait_for_scheduled_entry(
     queue: &SharedQueue,
     wait: Duration,
