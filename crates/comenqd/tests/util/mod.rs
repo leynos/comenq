@@ -6,14 +6,19 @@ use tokio::task::JoinError;
 
 /// Shortest timeout, in seconds, any test is given.
 pub const MIN_TIMEOUT_SECS: u64 = 10;
+
 /// Longest timeout, in seconds, any test is given.
 pub const MAX_TIMEOUT_SECS: u64 = 600;
+
 /// Factor applied to a timeout in debug builds.
 pub const DEBUG_MULTIPLIER: u64 = 2;
+
 /// Factor applied to a timeout when running under coverage instrumentation.
 pub const COVERAGE_MULTIPLIER: u64 = 5;
+
 /// Factor applied to a timeout on CI runners.
 pub const CI_MULTIPLIER: u64 = 2;
+
 /// Percentages of the computed timeout used for successive retries.
 pub const PROGRESSIVE_RETRY_PERCENTS: [u64; 3] = [50, 100, 150];
 
@@ -165,12 +170,25 @@ where
     ))
 }
 
+/// Tests that each complexity class scales the base timeout by its documented
+/// factor.
 #[rstest]
-#[case(TestComplexity::Simple)]
-#[case(TestComplexity::Moderate)]
-#[case(TestComplexity::Complex)]
-fn uses_all_test_complexity_variants(#[case] complexity: TestComplexity) {
-    let _ = TimeoutConfig::new(1, complexity);
+#[case::simple(TestComplexity::Simple, 1)]
+#[case::moderate(TestComplexity::Moderate, 2)]
+#[case::complex(TestComplexity::Complex, 3)]
+fn complexity_scales_timeout_by_documented_factor(
+    #[case] complexity: TestComplexity,
+    #[case] factor: u64,
+) {
+    let timeout_for = |complexity| {
+        TimeoutConfig::new(20, complexity)
+            .with_ci(false)
+            .with_coverage(false)
+            .calculate_timeout()
+    };
+
+    let simple = timeout_for(TestComplexity::Simple);
+    assert_eq!(timeout_for(complexity).as_secs(), simple.as_secs() * factor);
 }
 
 /// Tests that explicit `with_ci(true)` applies the CI multiplier.
