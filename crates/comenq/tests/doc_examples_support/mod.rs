@@ -26,23 +26,23 @@ pub(super) const ENTRY_ID: &str = "1a2b3c4d";
 /// Account name exported to example children that expand `$USER`.
 pub(super) const FIXTURE_USER: &str = "fixture-user";
 
-/// Logging stub that records its basename and arguments, then succeeds.
+/// Shell fragment that logs the command basename and each argument as one
+/// unit-separator-delimited field.
 ///
-/// The basename keeps the log parseable when the fixture directory itself
-/// contains spaces.
-const STUB: &str = concat!(
-    "#!/bin/sh\n",
-    "printf '%s %s\\n' \"${0##*/}\" \"$*\" >> \"$STUB_LOG\"\n",
-    "exit 0\n",
+/// The basename keeps the log parseable when the fixture directory contains
+/// spaces, and separate fields preserve argument boundaries.
+const LOG_INVOCATION: &str = concat!(
+    "{\n",
+    "  printf '%s' \"${0##*/}\"\n",
+    "  for argument in \"$@\"; do printf '\\037%s' \"$argument\"; done\n",
+    "  printf '\\n'\n",
+    "} >> \"$STUB_LOG\"\n",
 );
 
-/// Logging git stub that also creates the checkout directory.
-const GIT_STUB: &str = concat!(
-    "#!/bin/sh\n",
-    "printf '%s %s\\n' \"${0##*/}\" \"$*\" >> \"$STUB_LOG\"\n",
-    "mkdir -p comenq\n",
-    "exit 0\n",
-);
+/// Build a logging stub that runs `extra` before succeeding.
+fn stub_script(extra: &str) -> String {
+    format!("#!/bin/sh\n{LOG_INVOCATION}{extra}exit 0\n")
+}
 
 /// A fake daemon socket plus the requests it received.
 pub(super) struct Fixture {
@@ -93,6 +93,7 @@ impl Fixture {
     fn stub_directory(&self) -> Result<PathBuf, Box<dyn Error>> {
         let directory = self.working_directory().join("bin");
         create_dir(&directory)?;
+        let stub = stub_script("");
         for name in [
             "sudo",
             "install",
@@ -106,9 +107,9 @@ impl Fixture {
             "comenq",
             "comenqd",
         ] {
-            write_executable(&directory.join(name), STUB)?;
+            write_executable(&directory.join(name), &stub)?;
         }
-        write_executable(&directory.join("git"), GIT_STUB)?;
+        write_executable(&directory.join("git"), stub_script("mkdir -p comenq\n"))?;
         Ok(directory)
     }
 }
