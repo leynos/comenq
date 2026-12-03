@@ -95,6 +95,8 @@ fn parses_a_marked_example(#[case] opener: &str, #[case] closer: &str) {
     "- item\n\n    > ```bash\n    > true\n    > ```\n",
     "no tested-example marker"
 )]
+#[case("-\n    ~~~bash\n    true\n    ~~~\n", "no tested-example marker")]
+#[case("1.\n    ~~~bash\n    true\n    ~~~\n", "no tested-example marker")]
 fn rejects_invalid_examples(#[case] markdown: &str, #[case] diagnostic: &str) {
     assert!(error_message(markdown).contains(diagnostic));
 }

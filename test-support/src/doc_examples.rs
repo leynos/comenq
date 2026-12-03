@@ -93,14 +93,21 @@ fn strip_list_marker(line: &str) -> Option<&str> {
     let mut characters = line.chars();
     let first = characters.next()?;
     if matches!(first, '-' | '*' | '+') {
-        return line.get(1..)?.strip_prefix(' ');
+        let rest = line.get(1..)?;
+        if rest.is_empty() {
+            return Some("");
+        }
+        return rest.strip_prefix(' ');
     }
     if !first.is_ascii_digit() {
         return None;
     }
     let digits = line.chars().take_while(|ch| ch.is_ascii_digit()).count();
     let rest = line.get(digits..)?;
-    rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") "))
+    if let Some(after) = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")) {
+        return Some(after);
+    }
+    matches!(rest, "." | ")").then_some("")
 }
 
 /// One fenced example from a Markdown document.

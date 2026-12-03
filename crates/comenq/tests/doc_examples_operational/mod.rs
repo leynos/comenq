@@ -1,0 +1,135 @@
+//! Exact command expectations for the operational guide examples.
+
+use std::path::Path;
+
+use test_support::doc_examples::DocExample;
+
+/// Parse the stubbed command invocations from a fixture log.
+pub(super) fn stub_invocations(log: &str) -> Vec<(String, String)> {
+    log.lines()
+        .filter_map(|line| {
+            let (path, args) = line.split_once(' ')?;
+            let name = Path::new(path).file_name()?.to_str()?.to_owned();
+            Some((name, args.to_owned()))
+        })
+        .collect()
+}
+
+/// Build one expected stub invocation.
+fn invocation(command: &str, args: impl Into<String>) -> (String, String) {
+    (command.to_owned(), args.into())
+}
+
+/// Return the exact stub invocations a documented example must make.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive table of documented stub invocations"
+)]
+pub(super) fn expected_invocations(example: &DocExample) -> Vec<(String, String)> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let user = std::env::var("USER").unwrap_or_default();
+    match example.identifier.as_str() {
+        "install-packages-debian" => vec![invocation(
+            "sudo",
+            "apt install ./comenq_VERSION_ARCH.deb ./comenqd_VERSION_ARCH.deb",
+        )],
+        "install-packages-rpm" => vec![invocation(
+            "sudo",
+            "dnf install ./comenq-VERSION.ARCH.rpm ./comenqd-VERSION.ARCH.rpm",
+        )],
+        "install-source" => vec![
+            invocation("git", "clone https://github.com/leynos/comenq.git"),
+            invocation("make", "release APP=comenq"),
+            invocation("make", "release APP=comenqd"),
+            invocation(
+                "install",
+                format!("-Dm755 target/release/comenq {home}/.local/bin/comenq"),
+            ),
+            invocation(
+                "install",
+                format!("-Dm755 target/release/comenqd {home}/.local/bin/comenqd"),
+            ),
+        ],
+        "verify-install" => vec![
+            invocation("comenq", "--help"),
+            invocation("comenqd", "--help"),
+        ],
+        "token-file-flag" => vec![invocation(
+            "comenqd",
+            "--config /etc/comenqd/config.toml \
+             --github-token-file /run/credentials/comenqd/token",
+        )],
+        "user-service-install" => vec![
+            invocation(
+                "install",
+                format!(
+                    "-Dm644 packaging/linux/comenqd-user.service \
+                     {home}/.config/systemd/user/comenqd.service"
+                ),
+            ),
+            invocation(
+                "install",
+                format!(
+                    "-Dm600 packaging/config/comenqd-user.toml \
+                     {home}/.config/comenqd/config.toml"
+                ),
+            ),
+            invocation(
+                "install",
+                format!("-m600 /path/to/token {home}/.config/comenqd/token"),
+            ),
+        ],
+        "user-service-start" => vec![
+            invocation("systemctl", "--user daemon-reload"),
+            invocation("systemctl", "--user enable --now comenqd.service"),
+            invocation("systemctl", "--user status comenqd.service"),
+        ],
+        "user-service-linger" => vec![invocation("loginctl", format!("enable-linger {user}"))],
+        "foreground-stop" => vec![invocation("systemctl", "--user stop comenqd.service")],
+        "foreground-run" => vec![invocation(
+            "comenqd",
+            format!(
+                "--config {home}/.config/comenqd/config.toml \
+                 --github-token-file {home}/.config/comenqd/token"
+            ),
+        )],
+        "system-service-install" => vec![
+            invocation("sudo", "bash packaging/linux/preinstall.sh"),
+            invocation(
+                "sudo",
+                "install -Dm644 packaging/linux/comenqd.service \
+                 /etc/systemd/system/comenqd.service",
+            ),
+            invocation(
+                "sudo",
+                "install -Dm644 packaging/config/comenqd.toml \
+                 /etc/comenqd/config.toml",
+            ),
+            invocation("sudo", "systemctl daemon-reload"),
+            invocation("sudo", "systemctl enable comenqd.service"),
+        ],
+        "system-token-install" => vec![
+            invocation("sudo", "install -d -m 750 -o root -g comenq /etc/comenqd"),
+            invocation(
+                "sudo",
+                "install -m 640 -o root -g comenq /path/to/token /etc/comenqd/token",
+            ),
+        ],
+        "system-restart" => vec![
+            invocation("sudo", "systemctl restart comenqd.service"),
+            invocation("sudo", "systemctl status comenqd.service"),
+            invocation("sudo", "journalctl -u comenqd.service --since today"),
+        ],
+        "systemd-drop-in-edit" => vec![invocation("sudo", "systemctl edit comenqd.service")],
+        "systemd-group" => vec![invocation("sudo", "usermod -aG comenq USER")],
+        "client-socket" => vec![
+            invocation("comenq", "list"),
+            invocation("comenq", "--socket /run/comenq/comenq.sock list"),
+        ],
+        "metrics-curl" => vec![invocation("curl", "http://127.0.0.1:9000/metrics")],
+        _ => panic!(
+            "no expected invocations for example '{}'",
+            example.identifier
+        ),
+    }
+}
