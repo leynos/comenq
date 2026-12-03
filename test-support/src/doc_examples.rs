@@ -212,7 +212,7 @@ fn reject_unmarked_example(line: &str, index: usize, in_list: bool) -> Result<()
 fn indented_fence(line: &str) -> bool {
     let trimmed = line.trim_start();
     let indentation = line.len().saturating_sub(trimmed.len());
-    indentation >= 4 && Fence::opening(trimmed).is_some()
+    indentation >= 4 && (Fence::opening(trimmed).is_some() || container_fence(trimmed))
 }
 
 /// Parse the marked example starting at `index`, if the line is a marker.
