@@ -3,7 +3,9 @@
 //! The loader in `test-support` supplies the marked examples. Client commands
 //! run against an isolated Unix-socket daemon. Operational examples run in a
 //! temporary directory with stubbed privileged commands, or are validated as
-//! configuration snippets.
+//! configuration snippets. `doc_examples_operational` holds the exact command
+//! expectations, `doc_examples_requests` checks request payloads, and
+//! `doc_examples_support` provides the fixture daemon and child environment.
 
 mod doc_examples_operational;
 mod doc_examples_requests;
@@ -270,7 +272,7 @@ async fn exercise_operational_example(example: &DocExample) -> Result<(), Box<dy
 }
 
 #[tokio::test]
-async fn foreground_run_honours_xdg_state_home() -> Result<(), Box<dyn Error>> {
+async fn foreground_run_uses_the_service_manager_queue_path() -> Result<(), Box<dyn Error>> {
     let examples = parse(USERS_GUIDE)?;
     let example = examples
         .iter()
@@ -282,12 +284,12 @@ async fn foreground_run_honours_xdg_state_home() -> Result<(), Box<dyn Error>> {
             )
         })?;
     let fixture = Fixture::new().await?;
-    let state_home = fixture.root().join("state");
-    let state_home_value = state_home.display().to_string();
+    let queue_path = fixture.root().join("state/comenq/queue");
+    let queue_value = queue_path.display().to_string();
     let output = run_operational_example_with_env(
         example,
         &fixture,
-        &[("XDG_STATE_HOME", state_home_value.as_str())],
+        &[("STUB_QUEUE_PATH", queue_value.as_str())],
     )
     .await?;
     assert!(
@@ -299,12 +301,7 @@ async fn foreground_run_honours_xdg_state_home() -> Result<(), Box<dyn Error>> {
     let log = String::from_utf8(read_file(&fixture.stub_log())?)?;
     assert_eq!(
         stub_invocations(&log),
-        expected_invocations_with_queue(
-            example,
-            fixture.root(),
-            &fixture.home(),
-            &state_home.join("comenq/queue"),
-        )
+        expected_invocations_with_queue(example, fixture.root(), &fixture.home(), &queue_path)
     );
     Ok(())
 }

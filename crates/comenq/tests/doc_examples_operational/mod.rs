@@ -1,4 +1,9 @@
 //! Exact command expectations for the operational guide examples.
+//!
+//! Stub logs record the command name, working directory, `COMENQD_QUEUE_PATH`,
+//! and argument vector; `stub_invocations` maps them to `StubInvocation`.
+//! `expected_invocations` builds the exact expectation for each identifier,
+//! using `FIXTURE_USER` and the stub log supplied by `doc_examples_support`.
 
 use std::path::{Path, PathBuf};
 
@@ -241,15 +246,27 @@ fn user_service_invocations(identifier: &str, expected: &Expected) -> Vec<StubIn
         "foreground-stop" => {
             vec![expected.at_root("systemctl", &["--user", "stop", "comenqd.service"])]
         }
-        "foreground-run" => vec![expected.with_user_service_queue(
-            "comenqd",
-            &[
-                "--config",
-                &expected.home_path(".config/comenqd/config.toml"),
-                "--github-token-file",
-                &expected.home_path(".config/comenqd/token"),
-            ],
-        )],
+        "foreground-run" => vec![
+            expected.at_root(
+                "systemctl",
+                &[
+                    "--user",
+                    "show",
+                    "comenqd.service",
+                    "--property=Environment",
+                    "--value",
+                ],
+            ),
+            expected.with_user_service_queue(
+                "comenqd",
+                &[
+                    "--config",
+                    &expected.home_path(".config/comenqd/config.toml"),
+                    "--github-token-file",
+                    &expected.home_path(".config/comenqd/token"),
+                ],
+            ),
+        ],
         _ => panic!("no user-service invocations for '{identifier}'"),
     }
 }

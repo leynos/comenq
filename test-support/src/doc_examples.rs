@@ -4,6 +4,11 @@
 //! `<!-- tested-example: install-packages -->` on the line immediately before
 //! the opening fence. [`parse`] enforces that contract and returns the examples
 //! so tests can exercise the shipped text instead of a copied fixture.
+//!
+//! The `fence` submodule recognises fences and their containers, the
+//! `list_context` submodule decides whether a fence belongs to an open list
+//! item, and this module owns the marker contract, the public [`DocExample`]
+//! and [`DocExampleError`] types, and the line-by-line [`parse`] loop.
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -175,7 +180,7 @@ struct ParseState {
 }
 
 impl ParseState {
-    /// Report whether a container fence on this line may be recognised.
+    /// Report whether a container fence on this line may be recognized.
     fn allows_container(&self, depth: usize, line: &str, content: &str) -> bool {
         if depth == 0 {
             return self.context.allows_container_fence(line);

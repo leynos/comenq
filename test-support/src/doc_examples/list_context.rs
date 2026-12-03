@@ -4,6 +4,11 @@
 //! contract while the item is open. This module follows the block boundaries
 //! that open, continue, and close an item, and reports whether a line is a
 //! fence inside it.
+//!
+//! [`ListContext::update`] consumes one line at a time, and
+//! [`ListContext::rejects_fence`] reports whether a fence belongs to an open
+//! item. Marker parsing lives in the `markers` submodule, and the parser keeps
+//! one context per block-quote depth.
 
 use super::fence::{Fence, MAX_BLOCK_INDENT, container_fence};
 
@@ -144,7 +149,7 @@ impl ListContext {
         indented_fence(line, indentation, content_column)
     }
 
-    /// Report whether a container fence on `line` may be recognised.
+    /// Report whether a container fence on `line` may be recognized.
     pub(super) fn allows_container_fence(&self, line: &str) -> bool {
         match list_markers(line).first() {
             Some(marker) => self.can_interrupt(marker.start),

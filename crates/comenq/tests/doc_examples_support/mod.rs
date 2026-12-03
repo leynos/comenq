@@ -1,8 +1,9 @@
 //! Isolated daemon and command fixtures for the guide-example tests.
 //!
-//! [`Fixture`] binds a Unix socket and answers protocol requests in memory.
-//! Operational examples run in a temporary directory with stubbed privileged
-//! commands, so installation and service snippets cannot modify the host.
+//! [`Fixture`] owns the Unix socket, queue replies, and temporary directory.
+//! `run_example` executes a client example against it, and
+//! `run_operational_example` adds command stubs and a clean child environment,
+//! so installation and service snippets cannot modify the host.
 
 use comenq_lib::CommentRequest;
 use comenq_lib::protocol::{AwaitEvent, PendingEntry, Request, Response};
@@ -44,6 +45,13 @@ const LOG_INVOCATION: &str = concat!(
 fn stub_script(extra: &str) -> String {
     format!("#!/bin/sh\n{LOG_INVOCATION}{extra}exit 0\n")
 }
+
+/// Stub fragment that reports the user manager's resolved queue path.
+const SHOW_QUEUE: &str = concat!(
+    "case \" $* \" in\n",
+    "  *\" show \"*) printf 'COMENQD_QUEUE_PATH=%s\\n' \"$STUB_QUEUE_PATH\" ;;\n",
+    "esac\n",
+);
 
 /// A fake daemon socket plus the requests it received.
 pub(super) struct Fixture {
@@ -100,6 +108,7 @@ impl Fixture {
         let directory = self.working_directory().join("bin");
         create_dir(&directory)?;
         let stub = stub_script("");
+        let systemctl = stub_script(SHOW_QUEUE);
         for name in [
             "sudo",
             "install",
@@ -113,7 +122,12 @@ impl Fixture {
             "comenq",
             "comenqd",
         ] {
-            write_executable(&directory.join(name), &stub)?;
+            let contents = if name == "systemctl" {
+                &systemctl
+            } else {
+                &stub
+            };
+            write_executable(&directory.join(name), contents)?;
         }
         write_executable(&directory.join("git"), stub_script("mkdir -p comenq\n"))?;
         Ok(directory)
@@ -278,8 +292,13 @@ async fn run_bash_example(
         .env("PATH", path)
         .env("RUST_LOG", "off")
         .env("STUB_LOG", fixture.stub_log())
+        .env(
+            "STUB_QUEUE_PATH",
+            fixture.home().join(".local/state/comenq/queue"),
+        )
         .env("USER", FIXTURE_USER)
         .env_remove("BASH_ENV")
+        .env_remove("CDPATH")
         .env_remove("COMENQD_QUEUE_PATH")
         .env_remove("XDG_STATE_HOME")
         .envs(envs.iter().copied())

@@ -270,12 +270,15 @@ systemctl --user stop comenqd.service
 Then start the daemon with the same configuration. The example configuration
 selects `${CREDENTIALS_DIRECTORY}/token`, a placeholder that only a systemd
 unit supplies, so pass the token file explicitly. The unit also supplies
-`COMENQD_QUEUE_PATH`; a foreground shell does not inherit it, so derive the
-same user state queue explicitly:
+`COMENQD_QUEUE_PATH`, which its manager resolves from `%S`; a foreground shell
+does not inherit it. Read the unit's resolved value and pass it explicitly:
 
 <!-- tested-example: foreground-run -->
 ```bash
-COMENQD_QUEUE_PATH="${XDG_STATE_HOME:-$HOME/.local/state}/comenq/queue" \
+queue_path=$(systemctl --user show comenqd.service \
+  --property=Environment --value |
+  tr ' ' '\n' | sed -n 's/^COMENQD_QUEUE_PATH=//p')
+COMENQD_QUEUE_PATH="$queue_path" \
   comenqd --config ~/.config/comenqd/config.toml \
   --github-token-file ~/.config/comenqd/token
 ```
