@@ -223,8 +223,9 @@ install -m600 /path/to/token ~/.config/comenqd/token
 
 The user unit runs `%h/.local/bin/comenqd`. The source build above installs the
 daemon there. If `comenqd` came from a package at `/usr/bin/comenqd`, change
-the unit's `ExecStart` to `/usr/bin/comenqd`, or install a source-built binary
-at `~/.local/bin/comenqd`.
+the unit's `ExecStart` line to
+`ExecStart=/usr/bin/comenqd --config %h/.config/comenqd/config.toml`, or
+install a source-built binary at `~/.local/bin/comenqd`.
 
 After installing the unit and choosing the daemon path, reload systemd and
 start the service:
