@@ -13,7 +13,7 @@ use std::{
 
 use cap_std::{
     ambient_authority,
-    fs::{Dir, PermissionsExt as _},
+    fs::{Dir, Permissions, PermissionsExt as _},
 };
 
 /// Split `path` into the directory that holds it and its file name.
@@ -46,6 +46,18 @@ fn open_parent(path: &Path) -> io::Result<(Dir, PathBuf)> {
 pub fn write_file(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     let (dir, name) = open_parent(path)?;
     dir.write(name, contents)
+}
+
+/// Write an executable file at `path`, creating or truncating it.
+///
+/// # Errors
+///
+/// Returns an error if the parent directory cannot be opened, the file cannot
+/// be written, or its mode cannot be set.
+pub fn write_executable(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    let (dir, name) = open_parent(path)?;
+    dir.write(&name, contents)?;
+    dir.set_permissions(name, Permissions::from_mode(0o755))
 }
 
 /// Read the whole file at `path` into a byte vector.
@@ -113,6 +125,20 @@ mod tests {
         let entries = list_dir(dir.path()).expect("list directory");
 
         assert_eq!(entries, vec![path], "the one entry should be listed");
+    }
+
+    #[rstest]
+    fn written_executable_is_executable() {
+        let dir = TempDir::new().expect("temporary directory");
+        let path = dir.path().join("tool");
+
+        write_executable(&path, "#!/bin/sh\nexit 0\n").expect("write executable");
+
+        assert_eq!(
+            permission_bits(&path).expect("read permissions"),
+            0o755,
+            "the file should be executable"
+        );
     }
 
     #[rstest]
