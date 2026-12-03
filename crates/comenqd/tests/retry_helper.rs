@@ -158,3 +158,23 @@ async fn operation_error_is_returned_without_retry() {
     assert_eq!(result, Err("boom".to_string()));
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn succeeds_on_first_attempt_without_retry() {
+    let cfg = TimeoutConfig::new(10, TestComplexity::Simple)
+        .with_ci(false)
+        .with_coverage(false);
+    let attempts = Arc::new(AtomicU32::new(0));
+    let handle_attempts = attempts.clone();
+    let result: Result<u32, String> = timeout_with_retries(cfg, "demo", move || {
+        let attempts = handle_attempts.clone();
+        async move {
+            let current = attempts.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(current)
+        }
+    })
+    .await;
+
+    assert_eq!(result, Ok(1));
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+}
