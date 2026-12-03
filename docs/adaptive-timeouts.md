@@ -2,12 +2,19 @@
 
 Fixed timeouts often cause flaky tests, particularly on slower machines, under
 coverage instrumentation, or in continuous integration environments. To address
-this, the daemon tests use a small `smart_timeouts` module that scales and caps
-timeouts based on build configuration and the detected environment. Tunable
-constants expose the multipliers and bounds, allowing projects to tweak
+this, the `comenqd` integration tests share timeout helpers from
+`crates/comenqd/tests/util/mod.rs`. The `daemon` harness (with `test-support`
+enabled) and the `retry_helper` harness include the module with `mod util;`.
+Tunable constants expose the multipliers and bounds, allowing projects to tweak
 behaviour without touching call sites. Constants: `MIN_TIMEOUT_SECS`,
 `MAX_TIMEOUT_SECS`, `DEBUG_MULTIPLIER`, `COVERAGE_MULTIPLIER`, `CI_MULTIPLIER`,
 and `PROGRESSIVE_RETRY_PERCENTS`.
+
+`TimeoutConfig` pairs a base timeout with a `TestComplexity` class. The class
+scales the base timeout: `Simple` is 1×, `Moderate` is 2× and `Complex` is 3×.
+Debug builds, coverage and continuous integration each apply their own
+multiplier, and the result is clamped to `MIN_TIMEOUT_SECS` and
+`MAX_TIMEOUT_SECS`.
 
 The `timeout_with_retries` helper executes an operation with a progressively
 increasing timeout. By default, it retries with 50%, 100%, and 150% of the
@@ -20,17 +27,20 @@ Note: coverage scaling activates when the environment variable
 Note: CI scaling activates when the environment variable `CI` is set.
 
 ```rust
-// Note: These utilities are only available in test builds (#[cfg(test)])
-# use crate::daemon::{smart_timeouts, timeout_with_retries};
-# async fn example() {
-let result = timeout_with_retries(
-    smart_timeouts::WORKER_SUCCESS,
-    "worker join",
-    || async { Ok(()) },
-)
-.await
-.expect("worker completed");
-# }
+mod util;
+
+use util::{TestComplexity, TimeoutConfig, timeout_with_retries};
+
+#[tokio::test]
+async fn worker_timeout() {
+    let config = TimeoutConfig::new(10, TestComplexity::Simple)
+        .with_ci(false)
+        .with_coverage(false);
+
+    timeout_with_retries(config, "worker join", || async { Ok(()) })
+        .await
+        .expect("worker completed");
+}
 ```
 
 By centralizing these rules, the tests remain concise yet adapt to differing
