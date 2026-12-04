@@ -383,10 +383,10 @@ the `setup-rust` steps of the CI workflows (each must pass `install-mold`), so
 a flag lost through a recipe or workflow edit fails there.
 `tests/workflow_contracts/ci_rustflags_test.py` holds the CI step that calls
 `cargo` itself, `Test and Measure Coverage`. It parses `ci.yml` with PyYAML and
-requires it to assign exactly `RUSTFLAGS: -D warnings` in its own `env` block: a
-coverage build is a measurement that takes neither standard flag. An assignment
-on a sibling step, the job or the workflow does not count. Run it with
-`make test-workflow-contracts`.
+requires it to assign exactly `RUSTFLAGS: -D warnings` in its own `env` block:
+a coverage build is a measurement that takes neither standard flag. An
+assignment on a sibling step, the job or the workflow does not count. Run it
+with `make test-workflow-contracts`.
 
 ### Development build footprint
 
