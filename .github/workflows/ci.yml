@@ -66,19 +66,15 @@ jobs:
         uses: leynos/shared-actions/.github/actions/install-yaml-lint@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
       - name: Lint
         run: make lint
-      - name: Set up isolated Rust for Merman
-        run: rustup toolchain install 1.95.0 --profile minimal
-      - name: Install Merman CLI
-        # Runs from the checkout, so Cargo reads .cargo/config.toml; the
-        # stable 1.95.0 toolchain must never see its nightly-only `-Zthreads`
-        # flag, and an assigned RUSTFLAGS displaces every `rustflags` table.
-        env:
-          RUSTFLAGS: -D warnings
-        run: cargo +1.95.0 install merman-cli --version '=0.7.0' --locked
+      - name: Install Nixie and Merman
+        uses: leynos/shared-actions/.github/actions/install-nixie@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        with:
+          nixie-version: '1.1.0'
+          merman-version: '0.7.0'
       - name: Spelling
         run: make spelling
       - name: Validate Mermaid diagrams
-        run: make nixie
+        run: make nixie NIXIE=nixie
       - name: Workflow contract tests
         run: make test-workflow-contracts
       # The coverage step below runs the whole nextest suite (`make test`'s

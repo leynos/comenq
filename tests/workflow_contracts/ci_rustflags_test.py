@@ -1,16 +1,13 @@
-"""Contract tests for the ``RUSTFLAGS`` of the CI steps that call cargo directly.
+"""Contract tests for the ``RUSTFLAGS`` of the CI step that calls cargo directly.
 
 The Makefile recipes and the ``setup-rust`` steps are held by the build
-standard's Rust contract (``tests/build_standard_contract.rs``). Two steps in
-``ci.yml`` call cargo themselves, and an assigned ``RUSTFLAGS`` replaces every
-``rustflags`` table in ``.cargo/config.toml``, so each assigns its own value in
+standard's Rust contract (``tests/build_standard_contract.rs``). One step in
+``ci.yml`` calls cargo itself, and an assigned ``RUSTFLAGS`` replaces every
+``rustflags`` table in ``.cargo/config.toml``, so it assigns its own value in
 its own ``env`` block:
 
-* ``Install Merman CLI`` builds on the isolated stable 1.95.0 toolchain, which
-  must never see the nightly-only ``-Zthreads`` flag or the mold linker flag,
-  so it denies warnings and nothing else.
 * ``Test and Measure Coverage`` is a measurement, so it takes neither standard
-  flag either: ``-D warnings`` and nothing else.
+  flag: ``-D warnings`` and nothing else.
 
 The workflow is parsed with PyYAML, so a step is judged by its own mapping, not
 by a text window around it, and an assignment on a sibling step, on the job or
@@ -34,7 +31,6 @@ JOB = "build-test"
 
 #: Step name -> the exact ``RUSTFLAGS`` value it must assign in its own ``env``.
 EXPECTED_RUSTFLAGS = {
-    "Install Merman CLI": "-D warnings",
     "Test and Measure Coverage": "-D warnings",
 }
 
@@ -103,28 +99,13 @@ def test_a_compliant_fixture_is_accepted() -> None:
     ("label", "workflow"),
     [
         (
-            "no env on the Merman step",
-            _workflow(
-                [{"name": "Install Merman CLI", "run": "cargo install"}, _compliant_steps()[1]]
-            ),
-        ),
-        (
-            "the frontend flag on the Merman step",
-            _workflow(
-                [
-                    {
-                        "name": "Install Merman CLI",
-                        "env": {"RUSTFLAGS": "-D warnings -Zthreads=8"},
-                    },
-                    _compliant_steps()[1],
-                ]
-            ),
+            "no env on the coverage step",
+            _workflow([{"name": "Test and Measure Coverage", "run": "cargo test"}]),
         ),
         (
             "the linker on the coverage step",
             _workflow(
                 [
-                    _compliant_steps()[0],
                     {
                         "name": "Test and Measure Coverage",
                         "env": {"RUSTFLAGS": "-D warnings -Clink-arg=-fuse-ld=mold"},
@@ -136,7 +117,6 @@ def test_a_compliant_fixture_is_accepted() -> None:
             "an extra non-standard flag on the coverage step",
             _workflow(
                 [
-                    _compliant_steps()[0],
                     {
                         "name": "Test and Measure Coverage",
                         "env": {"RUSTFLAGS": "-D warnings -C target-cpu=native"},
@@ -148,23 +128,19 @@ def test_a_compliant_fixture_is_accepted() -> None:
             "the assignment on a sibling step",
             _workflow(
                 [
-                    {"name": "Install Merman CLI", "run": "cargo install"},
                     {"name": "Sibling", "env": {"RUSTFLAGS": "-D warnings"}},
-                    _compliant_steps()[1],
+                    {"name": "Test and Measure Coverage", "run": "make"},
                 ]
             ),
         ),
         (
             "the assignment on the job instead of the step",
             _workflow(
-                [
-                    {"name": "Install Merman CLI", "run": "cargo install"},
-                    {"name": "Test and Measure Coverage", "run": "make"},
-                ],
+                [{"name": "Test and Measure Coverage", "run": "make"}],
                 env={"RUSTFLAGS": "-D warnings"},
             ),
         ),
-        ("a step that is gone", _workflow([_compliant_steps()[0]])),
+        ("a step that is gone", _workflow([{"name": "Other", "run": "make"}])),
         ("no such job", {"jobs": {}}),
     ],
 )
