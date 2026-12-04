@@ -381,11 +381,9 @@ development target on a Linux host and a macOS host (each keeping the caller's
 own `RUSTFLAGS`) and for each coverage and release target on a Linux host, and
 the `setup-rust` steps of the CI workflows (each must pass `install-mold`), so
 a flag lost through a recipe or workflow edit fails there.
-`tests/workflow_contracts/ci_rustflags_test.py` holds the two CI steps that call
-`cargo` themselves, `Install Merman CLI` and `Test and Measure Coverage`. It
-parses `ci.yml` with PyYAML and requires each to assign exactly
-`RUSTFLAGS: -D warnings` in its own `env` block: the Merman install builds on
-the isolated stable 1.95.0 toolchain, which must never see `-Zthreads`, and a
+`tests/workflow_contracts/ci_rustflags_test.py` holds the CI step that calls
+`cargo` itself, `Test and Measure Coverage`. It parses `ci.yml` with PyYAML and
+requires it to assign exactly `RUSTFLAGS: -D warnings` in its own `env` block: a
 coverage build is a measurement that takes neither standard flag. An assignment
 on a sibling step, the job or the workflow does not count. Run it with
 `make test-workflow-contracts`.
@@ -448,8 +446,8 @@ expectation), checks captured tracing spans and does not itself panic. Its
 failure under Cranelift is measured but its cause is not established, so it is
 not attributed to unwinding. Revisit when Cranelift gains panic unwinding, and
 re-measure the whole suite then, looking at the observability test separately.
-The `cargo +1.95.0 install merman-cli` CI step is a separate matter: it runs on
-its own stable toolchain and takes no repository build flags.
+The Merman install is a separate matter: the shared `install-nixie` action
+downloads prebuilt Merman and Nixie assets and compiles nothing.
 
 ## Spelling gate
 
