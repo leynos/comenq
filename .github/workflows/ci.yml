@@ -74,7 +74,7 @@ jobs:
       - name: Spelling
         run: make spelling
       - name: Validate Mermaid diagrams
-        run: make nixie
+        run: make nixie NIXIE=nixie
       - name: Workflow contract tests
         run: make test-workflow-contracts
       # The coverage step below runs the whole nextest suite (`make test`'s
