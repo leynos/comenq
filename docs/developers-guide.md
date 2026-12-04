@@ -172,7 +172,11 @@ construction, keeping the files validated during loading identical to the
 credentials used by the worker. `Config::load()` and `daemon::run()` remain
 compatibility entry points for callers that compose those steps themselves;
 `Config::load()` returns only the configuration, and `daemon::run()` resolves
-its tokens when called.
+its tokens when called. Under the `test-support` feature,
+`comenqd::config::CONFIG_KEYS` exposes the nine top-level setting names that a
+`COMENQD_*` variable may override. It re-exports
+`env_layer::ENV_OVERRIDE_FIELDS`, so the documentation-example tests check
+documented keys against the daemon's own list rather than a copy.
 
 Environment access goes through `mockable::Env`. Production loading uses
 `mockable::DefaultEnv`; tests inject `test_support::mock_env` instead of
@@ -276,6 +280,11 @@ changes additionally require `make fmt`, `make markdownlint`, and `make nixie`.
 The `comenq` dev-dependency enables Tokio's `test-util` feature for
 paused-clock tests of countdown cadence and client frame deadlines. Production
 builds use the workspace Tokio dependency without that dev-only feature.
+`crates/comenq` also dev-depends on `comenqd` with its `test-support` feature,
+and uses the workspace `toml` dev-dependency. That lets the guide tests
+deserialize documented TOML into the real `comenqd::config::Config` and reject
+keys absent from `CONFIG_KEYS`, while production builds keep the test-only
+surface out of the dependency graph.
 
 The `make test` target includes public API checks through its workspace
 `nextest` run. `tests/public_api.rs` uses explicit type annotations for the
@@ -286,6 +295,31 @@ suite rebuilt the daemon's production dependency graph in a separate target
 directory and exceeded the cold-test timeout. The complete `nextest` run has a
 10-minute global timeout, after which `make test` runs the Cucumber test target
 separately.
+
+### Documented examples
+
+User-facing Markdown marks every fenced example with a stable
+`<!-- tested-example: identifier -->` comment on the line before the fence.
+`test_support::doc_examples::parse` loads those examples and rejects an
+unmarked or unterminated fence, a missing language identifier, a duplicate
+identifier, and an unmarked fence nested in a block quote or list item. Marked
+examples are top-level fences. It returns each example's identifier, language,
+and body. `crates/comenq/tests/doc_examples_cli.rs` also rejects a documented
+daemon configuration key that is absent from `comenqd::config::CONFIG_KEYS`.
+
+`tests/doc_examples.rs` enforces that contract for `docs/users-guide.md` and
+syntax-checks every Bash block. `crates/comenq/tests/doc_examples_cli.rs` runs
+the client examples against an isolated Unix-socket daemon, runs the
+operational Bash examples with stubbed privileged commands in a temporary
+directory, and parses the TOML and INI snippets. When adding an example, give
+it a unique identifier and add it to the executable or operational
+classification in that test, so an unclassified example fails the suite.
+`test-support/src/doc_examples/properties.rs` property-tests marker round
+trips, closing-run lengths, duplicate identifiers, and unmarked fences. Run
+those checks with `cargo nextest run -p test-support --lib`. The TOML snippets
+are also deserialized into `comenqd::config::Config`, so an unknown key or a
+value of the wrong type fails the suite. That test-only check is why
+`crates/comenq` depends on `comenqd` with its `test-support` feature.
 
 Pull requests run the suite once. In `ci.yml`'s `build-test` job the coverage
 step selects every workspace target and every feature (`all-targets` and
@@ -372,6 +406,13 @@ because they assign `RUSTFLAGS` (even an empty value displaces the
 configuration). Cargo has no per-profile `rustflags`, so a direct
 `cargo build --release` takes the configuration's flags unless `RUSTFLAGS` is
 assigned too.
+
+`make build` and `make release` take `APP` (default `comenq`) and pass it to
+Cargo as both `--package $(APP)` and `--bin $(APP)`. The workspace root is
+itself a package, so the package selector keeps either binary buildable from
+the repository root; set `APP=comenqd` for the daemon.
+`tests/make_app_contract.rs` dry-runs both targets and both app selections and
+requires each printed command to name both.
 
 On Linux, install `mold` before building: the configuration names it, so a
 build without it fails at link time. CI installs it through `setup-rust`'s

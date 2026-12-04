@@ -93,7 +93,7 @@ test-workflow-contracts: check-cv005 ## Validate the workflow contracts (CV-005 
 	$(UV_ENV) $(UV) run --python 3.13 --with 'pytest>=8,<10' --with 'pyyaml>=6,<7' --with 'hypothesis>=6,<7' pytest tests/workflow_contracts -q
 
 target/%/$(APP): ## Build binary in debug or release mode
-	$(if $(findstring release,$(@)),RUSTFLAGS="$${RUSTFLAGS-}",RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(STANDARD_RUSTFLAGS)") $(CARGO) build $(BUILD_JOBS) $(if $(findstring release,$(@)),--release) --bin $(APP)
+	$(if $(findstring release,$(@)),RUSTFLAGS="$${RUSTFLAGS-}",RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(STANDARD_RUSTFLAGS)") $(CARGO) build $(BUILD_JOBS) $(if $(findstring release,$(@)),--release) --package $(APP) --bin $(APP)
 
 # Whitaker runs under the toolchain its installer manages, so it takes none of
 # the development standard: its literal `RUSTFLAGS` displaces the `rustflags`
