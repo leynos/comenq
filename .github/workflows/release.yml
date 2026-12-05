@@ -110,7 +110,10 @@ jobs:
           deb-depends: ${{ env.PACKAGE_DEB_DEPENDS }}
           rpm-depends: ${{ env.PACKAGE_RPM_DEPENDS }}
       - name: Upload artefacts
-        if: fromJSON(needs.metadata.outputs.should_upload_workflow_artifacts) || fromJSON(needs.metadata.outputs.should_publish)
+        # The dry-run veto is independent of the mode outputs: a rehearsal
+        # must leave no workflow artefacts behind even if a mode output is
+        # wrong, so the smoke harness has nothing to clean up.
+        if: ${{ !fromJSON(needs.metadata.outputs.dry_run) && (fromJSON(needs.metadata.outputs.should_upload_workflow_artifacts) || fromJSON(needs.metadata.outputs.should_publish)) }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.bin }}-${{ matrix.arch }}
@@ -123,7 +126,9 @@ jobs:
 
   release:
     name: Publish GitHub release
-    if: fromJSON(needs.metadata.outputs.should_publish)
+    # The dry-run veto is independent of `should_publish`: a rehearsal must
+    # never publish, even if the mode output says it should.
+    if: ${{ fromJSON(needs.metadata.outputs.should_publish) && !fromJSON(needs.metadata.outputs.dry_run) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
