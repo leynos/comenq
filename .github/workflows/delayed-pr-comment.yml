@@ -53,8 +53,8 @@ jobs:
         run: |
           set -euo pipefail
           max_delay=340
-          if [[ ! "$PR_NUMBER" =~ ^[0-9]{1,4}$ ]] || (( 10#$PR_NUMBER < 1 )); then
-            echo "::error::pr_number must be a whole number from 1 to 9999."
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]] || [[ "$PR_NUMBER" =~ ^0+$ ]]; then
+            echo "::error::pr_number must be a positive whole number."
             exit 1
           fi
           if [[ ! "$DELAY_MINUTES" =~ ^[0-9]{1,3}$ ]] \
@@ -63,7 +63,7 @@ jobs:
             exit 1
           fi
           secs=$(( 10#$DELAY_MINUTES * 60 ))
-          echo "Waiting ${secs} seconds before commenting on #$((10#$PR_NUMBER))."
+          echo "Waiting ${secs} seconds before commenting on #${PR_NUMBER}."
           sleep "$secs"
       - name: Comment on the pull request
         if: ${{ !inputs.dry_run }}
@@ -76,7 +76,7 @@ jobs:
           set -euo pipefail
           body_file="$(mktemp)"
           printf '%s' "$MESSAGE" > "$body_file"
-          gh pr comment "$((10#$PR_NUMBER))" \
+          gh pr comment "$PR_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
             --body-file "$body_file"
       - name: Write dry-run summary
@@ -93,7 +93,7 @@ jobs:
             echo "### Delayed PR comment dry run"
             echo
             echo "- Correlation ID: \`${CORRELATION_ID:-none}\`"
-            echo "- Pull request: #$((10#$PR_NUMBER))"
+            echo "- Pull request: #${PR_NUMBER}"
             echo "- Delay minutes: $((10#$DELAY_MINUTES))"
             echo "- Comment: \`${MESSAGE}\`"
             echo

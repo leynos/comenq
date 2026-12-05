@@ -103,7 +103,7 @@ def test_the_delay_is_capped_before_the_sleep() -> None:
     run = str(_step("Validate inputs and wait", _job(_document()))["run"])
     assert f"max_delay={MAX_DELAY_MINUTES}" in run
     assert "delay_minutes must be a whole number" in run
-    assert "pr_number must be a whole number" in run
+    assert "pr_number must be a positive whole number" in run
     assert 'sleep "$secs"' in run
 
 
