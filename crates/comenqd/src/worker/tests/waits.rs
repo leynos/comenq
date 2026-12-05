@@ -202,7 +202,11 @@ async fn scheduled_wait_returns_true_for_each_shutdown_trigger(
     let (_dir, queue) = open_queue();
     let (shutdown_tx, shutdown_rx) = watch::channel(());
     let mut control = WorkerControl::without_hooks(shutdown_rx);
-    let mut wait = std::pin::pin!(wait_for_scheduled_entry(&queue, 60, &mut control));
+    let mut wait = std::pin::pin!(wait_for_scheduled_entry(
+        &queue,
+        Duration::from_secs(60),
+        &mut control
+    ));
 
     assert!(matches!(poll_once(wait.as_mut()), Poll::Pending));
     match trigger {
@@ -223,7 +227,11 @@ async fn scheduled_wait_returns_false_when_the_queue_changes() {
     let (_dir, queue) = open_queue();
     let (_shutdown_tx, shutdown_rx) = watch::channel(());
     let mut control = WorkerControl::without_hooks(shutdown_rx);
-    let mut wait = std::pin::pin!(wait_for_scheduled_entry(&queue, 60, &mut control));
+    let mut wait = std::pin::pin!(wait_for_scheduled_entry(
+        &queue,
+        Duration::from_secs(60),
+        &mut control
+    ));
 
     assert!(matches!(poll_once(wait.as_mut()), Poll::Pending));
     queue.change_notifier().notify_one();
@@ -236,7 +244,11 @@ async fn scheduled_wait_returns_false_when_the_timer_elapses() {
     let (_dir, queue) = open_queue();
     let (_shutdown_tx, shutdown_rx) = watch::channel(());
     let mut control = WorkerControl::without_hooks(shutdown_rx);
-    let mut wait = std::pin::pin!(wait_for_scheduled_entry(&queue, 2, &mut control));
+    let mut wait = std::pin::pin!(wait_for_scheduled_entry(
+        &queue,
+        Duration::from_secs(2),
+        &mut control
+    ));
 
     assert_pending_until_timeout(wait.as_mut()).await;
 }
