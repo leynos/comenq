@@ -18,7 +18,9 @@ use serde_json::json;
 
 use crate::github::{DispatchOutcome, GitHubError, Job, MockGitHubApi, WorkflowRun};
 
-use super::{Cleanup, OwnedRun, PollBudget, PollOutcome, RunError, dispatch, poll_loop};
+use super::{
+    Cleanup, OwnedRun, PollBudget, PollOutcome, RunError, cancel_run, dispatch, poll_loop,
+};
 
 fn run(status: &str, conclusion: Option<&str>, title: &str) -> WorkflowRun {
     WorkflowRun {
@@ -343,6 +345,65 @@ async fn a_completed_job_does_not_hide_a_queued_runner_fault() {
         .expect("polling succeeds");
 
     assert!(matches!(outcome, PollOutcome::QueueTimeout(_)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn runner_wait_starts_when_the_first_job_queues() {
+    let mut api = MockGitHubApi::new();
+    api.expect_get_run()
+        .returning(|_| Ok(run("in_progress", None, "Release Dry Run [smoke-token]")));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    api.expect_list_jobs().returning(move |_| {
+        let call = counter.fetch_add(1, Ordering::SeqCst);
+        if call < 3 {
+            Ok(vec![Job {
+                name: "metadata".to_owned(),
+                status: Some("in_progress".to_owned()),
+                runner_name: Some("runner-1".to_owned()),
+                ..Job::default()
+            }])
+        } else {
+            Ok(vec![
+                Job {
+                    name: "metadata".to_owned(),
+                    status: Some("completed".to_owned()),
+                    conclusion: Some("success".to_owned()),
+                    runner_name: Some("runner-1".to_owned()),
+                    ..Job::default()
+                },
+                Job {
+                    name: "build".to_owned(),
+                    status: Some("queued".to_owned()),
+                    ..Job::default()
+                },
+            ])
+        }
+    });
+
+    let outcome = poll_loop(&api, 7, budget(20, 60))
+        .await
+        .expect("polling succeeds");
+
+    assert!(matches!(outcome, PollOutcome::QueueTimeout(_)));
+    assert_eq!(calls.load(Ordering::SeqCst), 6);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancellation_waits_are_bounded() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut api = MockGitHubApi::new();
+    api.expect_cancel_run().returning(|_| Ok(()));
+    let counter = Arc::clone(&calls);
+    api.expect_get_run().returning(move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(run("in_progress", None, "Release Dry Run [smoke-token]"))
+    });
+
+    let cleanup = cancel_run(&api, 7, Duration::from_secs(3600)).await;
+
+    assert!(matches!(cleanup, Cleanup::Failed(_)));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test(start_paused = true)]

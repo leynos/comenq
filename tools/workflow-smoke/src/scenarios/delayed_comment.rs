@@ -15,7 +15,7 @@ use crate::{
     config::Config,
     github::{GitHubApi, IssueComment, Step},
     report::{ExitStatus, ScenarioReport},
-    run::{self, Observation, PollBudget, PollOutcome},
+    run::{self, Cleanup, Observation, PollBudget, PollOutcome},
     runners::{self, DeclaredWorkflow},
 };
 
@@ -73,22 +73,6 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
             return support::failure_without_run(SCENARIO, &token, error.to_string());
         }
     };
-    let outcome = match owned.poll().await {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            owned.cancel().await;
-            return support::failure_with_owned(SCENARIO, &token, &owned, error.to_string());
-        }
-    };
-    let observation = outcome.observation().clone();
-    let mut report = support::report_for(SCENARIO, &token, &owned, &observation);
-    if let Some(status) = terminal_status(&outcome, &mut report) {
-        return ScenarioOutcome {
-            report,
-            status,
-            interrupted: matches!(outcome, PollOutcome::Interrupted(_)),
-        };
-    }
     let check = CommentCheck {
         api,
         pr_number,
@@ -96,6 +80,26 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
         dispatched_at,
         dry_run,
     };
+    let outcome = match owned.poll().await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            owned.cancel().await;
+            let mut failure =
+                support::failure_with_owned(SCENARIO, &token, &owned, error.to_string());
+            cleanup_after_cancel(&check, &owned, &mut failure.report).await;
+            return failure;
+        }
+    };
+    let observation = outcome.observation().clone();
+    let mut report = support::report_for(SCENARIO, &token, &owned, &observation);
+    if let Some(status) = terminal_status(&outcome, &mut report) {
+        cleanup_after_cancel(&check, &owned, &mut report).await;
+        return ScenarioOutcome {
+            report,
+            status,
+            interrupted: matches!(outcome, PollOutcome::Interrupted(_)),
+        };
+    }
     if let Err(detail) = verify_completed_run(config, &check, &observation, &mut report).await {
         return support::fail(report, detail);
     }
@@ -118,6 +122,21 @@ struct CommentCheck<'a> {
     dispatched_at: DateTime<Utc>,
     /// Whether the run requested the workflow's dry run.
     dry_run: bool,
+}
+
+async fn cleanup_after_cancel(
+    check: &CommentCheck<'_>,
+    owned: &run::OwnedRun<'_>,
+    report: &mut ScenarioReport,
+) {
+    if check.dry_run || owned.cleanup() != Some(&Cleanup::Cancelled) {
+        return;
+    }
+    if let Err(detail) = cleanup_comment(check, report, false).await {
+        report
+            .notes
+            .push(format!("comment cleanup failed: {detail}"));
+    }
 }
 
 async fn verify_completed_run(
@@ -297,10 +316,11 @@ fn check_wait(observation: &Observation, delay_minutes: u32) -> Result<(), Strin
         .to_std()
         .unwrap_or_default();
     let requested = Duration::from_secs(u64::from(delay_minutes) * 60);
-    let required = requested.saturating_sub(support::WAIT_TOLERANCE);
-    if observed < required {
+    let lower = requested.saturating_sub(support::WAIT_TOLERANCE);
+    let upper = requested.saturating_add(support::WAIT_TOLERANCE);
+    if observed < lower || observed > upper {
         return Err(format!(
-            "the wait step lasted {observed:?}, below the required {required:?}"
+            "the wait step lasted {observed:?}, outside the accepted range {lower:?}..={upper:?}"
         ));
     }
     Ok(())

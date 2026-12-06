@@ -87,14 +87,8 @@ pub(super) fn retry_after_delay(headers: &http::HeaderMap) -> Option<Duration> {
         .map(Duration::from_secs)
 }
 
-pub(super) fn rate_limit_reset_delay(
-    headers: &http::HeaderMap,
-    now: DateTime<Utc>,
-) -> Option<Duration> {
-    let reset = headers
-        .get("x-ratelimit-reset")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<i64>().ok())?;
+pub(super) fn parse_reset_delay(value: &str, now: DateTime<Utc>) -> Option<Duration> {
+    let reset = value.trim().parse::<i64>().ok()?;
     let seconds = reset.checked_sub(now.timestamp())?;
     u64::try_from(seconds).ok().map(Duration::from_secs)
 }

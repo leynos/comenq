@@ -14,7 +14,7 @@ mod request;
 
 use request::{
     ArtifactList, DispatchDetails, JobList, Method, PullRequestResponse, RawResponse, RunList,
-    encode, is_rate_limited, parse_json, rate_limit_reset_delay, retry_after_delay,
+    encode, is_rate_limited, parse_json, parse_reset_delay, retry_after_delay,
 };
 
 use super::{
@@ -127,7 +127,11 @@ impl OctocrabGitHub {
             .map_err(|error| GitHubError::Transport(error.to_string()))?;
             let status = response.status().as_u16();
             let retry_after = retry_after_delay(response.headers());
-            let reset_wait = rate_limit_reset_delay(response.headers(), Utc::now());
+            let reset_header = response
+                .headers()
+                .get("x-ratelimit-reset")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
             let remaining = response
                 .headers()
                 .get("x-ratelimit-remaining")
@@ -141,6 +145,13 @@ impl OctocrabGitHub {
                     })?
                     .map_err(|error| GitHubError::Transport(error.to_string()))?;
             if is_rate_limited(status, retry_after, remaining.as_deref(), &response_body) {
+                let reset_wait = if remaining.as_deref() == Some("0") {
+                    reset_header
+                        .as_deref()
+                        .and_then(|value| parse_reset_delay(value, Utc::now()))
+                } else {
+                    None
+                };
                 let wait = retry_after
                     .or(reset_wait)
                     .unwrap_or(self.secondary_limit_wait);

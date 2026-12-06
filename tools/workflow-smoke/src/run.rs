@@ -17,6 +17,8 @@ use crate::github::{DispatchOutcome, GitHubApi, GitHubError, Job, WorkflowRun};
 
 /// How many times a cancellation is confirmed before giving up.
 const CANCEL_POLL_ATTEMPTS: u32 = 5;
+/// How long the harness waits for a cancellation to be confirmed.
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The polling budget for one run.
 #[derive(Debug, Clone, Copy)]
@@ -232,8 +234,12 @@ async fn discover_run<'a>(
             .list_runs(workflow, "workflow_dispatch", git_ref, dispatched_at)
             .await?;
         match locate_run(api, runs, token, budget) {
-            Err(RunError::NoCorrelatedRun) if Instant::now() < deadline => {
-                tokio::time::sleep(budget.interval).await;
+            Err(RunError::NoCorrelatedRun) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(RunError::NoCorrelatedRun);
+                }
+                tokio::time::sleep(budget.interval.min(remaining)).await;
             }
             result => return result,
         }
@@ -274,19 +280,29 @@ async fn poll_loop(
     budget: PollBudget,
 ) -> Result<PollOutcome, RunError> {
     let start = Instant::now();
+    let mut runner_unavailable_since: Option<Instant> = None;
     loop {
         let observation = observe(api, run_id).await?;
         if observation.run.status.as_deref() == Some("completed") {
             return Ok(PollOutcome::Completed(observation));
         }
-        let elapsed = start.elapsed();
-        if runner_unavailable(&observation.jobs) && elapsed >= budget.queue_timeout {
+        if runner_unavailable(&observation.jobs) {
+            runner_unavailable_since.get_or_insert_with(Instant::now);
+        } else {
+            runner_unavailable_since = None;
+        }
+        if runner_unavailable_since.is_some_and(|since| since.elapsed() >= budget.queue_timeout) {
             return Ok(PollOutcome::QueueTimeout(observation));
         }
+        let elapsed = start.elapsed();
         if elapsed >= budget.run_timeout {
             return Ok(PollOutcome::RunTimeout(observation));
         }
-        tokio::time::sleep(budget.interval).await;
+        let run_remaining = budget.run_timeout.saturating_sub(elapsed);
+        let queue_remaining = runner_unavailable_since.map_or(run_remaining, |since| {
+            budget.queue_timeout.saturating_sub(since.elapsed())
+        });
+        tokio::time::sleep(budget.interval.min(run_remaining).min(queue_remaining)).await;
     }
 }
 
@@ -306,6 +322,7 @@ async fn cancel_run(api: &dyn GitHubApi, run_id: u64, interval: Duration) -> Cle
     if let Err(error) = api.cancel_run(run_id).await {
         return Cleanup::Failed(format!("cancel request failed: {error}"));
     }
+    let deadline = Instant::now() + CANCEL_TIMEOUT;
     for _ in 0..CANCEL_POLL_ATTEMPTS {
         match api.get_run(run_id).await {
             Ok(run) if run.status.as_deref() == Some("completed") => {
@@ -318,7 +335,13 @@ async fn cancel_run(api: &dyn GitHubApi, run_id: u64, interval: Duration) -> Cle
                     ))
                 };
             }
-            Ok(_) => tokio::time::sleep(interval).await,
+            Ok(_) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                tokio::time::sleep(interval.min(remaining)).await;
+            }
             Err(error) => {
                 return Cleanup::Failed(format!("poll after cancellation failed: {error}"));
             }
