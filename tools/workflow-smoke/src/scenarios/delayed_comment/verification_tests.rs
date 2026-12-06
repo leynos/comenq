@@ -5,10 +5,15 @@
     reason = "test fixtures use expect to state their assumptions"
 )]
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+
+use mockall::predicate::eq;
 
 use crate::{
-    github::{DispatchOutcome, MockGitHubApi},
+    github::{DispatchOutcome, Job, MockGitHubApi},
     report::ExitStatus,
 };
 
@@ -30,6 +35,7 @@ async fn verification_reads_the_comment_without_deleting_it() {
         token: TOKEN,
         dispatched_at: start(),
         dry_run: false,
+        settle: std::time::Duration::ZERO,
     };
     let observation = crate::run::Observation {
         run: completed_run(TOKEN, "success"),
@@ -102,5 +108,86 @@ async fn a_run_on_another_revision_fails_runner_verification() {
             .notes
             .iter()
             .any(|note| note.contains("local checkout is"))
+    );
+}
+
+#[tokio::test]
+async fn a_comment_appearing_after_the_first_absence_read_fails() {
+    let store = Arc::new(Mutex::new(String::new()));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut api = MockGitHubApi::new();
+    capture_token(&mut api, Arc::clone(&store));
+    expect_completed_run(&mut api, Arc::clone(&store), "success");
+    api.expect_list_jobs()
+        .returning(|_| Ok(vec![job("skipped", 1)]));
+    let comments_store = Arc::clone(&store);
+    let comments_calls = Arc::clone(&calls);
+    api.expect_list_issue_comments().returning(move |_, _| {
+        if comments_calls.fetch_add(1, Ordering::SeqCst) == 1 {
+            let token = comments_store.lock().expect("token store lock").clone();
+            Ok(vec![token_comment(9, &token)])
+        } else {
+            Ok(Vec::new())
+        }
+    });
+
+    let outcome = run(&config(1, false), &deps(&api)).await;
+
+    assert_eq!(outcome.status, ExitStatus::Failure);
+    assert!(
+        outcome
+            .report
+            .notes
+            .iter()
+            .any(|note| note.contains("left a token-bearing comment"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dry_run_that_posts_during_a_cancelled_run_fails() {
+    let store = Arc::new(Mutex::new(String::new()));
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let mut api = MockGitHubApi::new();
+    capture_token(&mut api, Arc::clone(&store));
+    let flag = Arc::clone(&cancelled);
+    api.expect_cancel_run().with(eq(7)).returning(move |_| {
+        flag.store(true, Ordering::SeqCst);
+        Ok(())
+    });
+    let flag = Arc::clone(&cancelled);
+    let get_store = Arc::clone(&store);
+    api.expect_get_run().returning(move |_| {
+        let token = get_store.lock().expect("token store lock").clone();
+        if flag.load(Ordering::SeqCst) {
+            Ok(completed_run(&token, "cancelled"))
+        } else {
+            let mut run = completed_run(&token, "success");
+            run.status = Some("queued".to_owned());
+            run.conclusion = None;
+            Ok(run)
+        }
+    });
+    api.expect_list_jobs().returning(|_| {
+        Ok(vec![Job {
+            name: "delayed-comment".to_owned(),
+            status: Some("queued".to_owned()),
+            ..Job::default()
+        }])
+    });
+    let comments_store = Arc::clone(&store);
+    api.expect_list_issue_comments().returning(move |_, _| {
+        let token = comments_store.lock().expect("token store lock").clone();
+        Ok(vec![token_comment(5, &token)])
+    });
+
+    let outcome = run(&config(1, false), &deps(&api)).await;
+
+    assert_eq!(outcome.status, ExitStatus::Failure);
+    assert!(
+        outcome
+            .report
+            .notes
+            .iter()
+            .any(|note| note.contains("comment absence check failed"))
     );
 }

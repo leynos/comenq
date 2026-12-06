@@ -186,6 +186,8 @@ async fn a_queue_timeout_reports_an_unavailable_runner() {
             ..Job::default()
         }])
     });
+    api.expect_list_issue_comments()
+        .returning(|_, _| Ok(Vec::new()));
 
     let outcome = run(&config(1, false), &deps(&api)).await;
 

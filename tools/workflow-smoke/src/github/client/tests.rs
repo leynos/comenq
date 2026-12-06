@@ -321,7 +321,7 @@ impl Respond for FullCommentPage {
 }
 
 #[tokio::test]
-async fn a_full_comment_page_cap_is_terminal() {
+async fn a_comment_listing_that_continues_past_the_cap_is_terminal() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(base("/issues/167/comments")))
@@ -334,10 +334,51 @@ async fn a_full_comment_page_cap_is_terminal() {
         .await
         .expect_err("a full last page is not a complete listing");
 
-    assert!(matches!(
-        error,
-        GitHubError::TooManyComments { pages: 10, .. }
-    ));
+    assert!(matches!(error, GitHubError::TooManyPages { pages: 10, .. }));
+}
+
+/// A comment listing that exactly fills the page cap and then ends.
+struct ExactCapComments;
+
+impl Respond for ExactCapComments {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let page: u32 = request
+            .url
+            .query_pairs()
+            .find(|(key, _)| key == "page")
+            .and_then(|(_, value)| value.parse().ok())
+            .unwrap_or(1);
+        if page > 10 {
+            return ResponseTemplate::new(200).set_body_json(json!([]));
+        }
+        let comments: Vec<serde_json::Value> = (0..100)
+            .map(|id| {
+                json!({
+                    "id": id,
+                    "user": {"login": "someone"},
+                    "body": "unrelated"
+                })
+            })
+            .collect();
+        ResponseTemplate::new(200).set_body_json(comments)
+    }
+}
+
+#[tokio::test]
+async fn a_comment_listing_that_exactly_fills_the_cap_is_accepted() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(base("/issues/167/comments")))
+        .respond_with(ExactCapComments)
+        .mount(&server)
+        .await;
+
+    let comments = adapter(&server)
+        .list_issue_comments(167, timestamp())
+        .await
+        .expect("an exact cap is a complete listing");
+
+    assert_eq!(comments.len(), 1_000);
 }
 
 #[tokio::test]

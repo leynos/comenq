@@ -252,6 +252,7 @@ async fn a_dispatch_whose_outcome_is_unknown_fails_without_owning_a_run() {
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert_eq!(outcome.report.run_id, 0);
+    assert_eq!(outcome.report.status, "dispatch outcome unknown");
     assert!(
         outcome
             .report

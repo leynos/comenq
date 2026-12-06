@@ -61,6 +61,7 @@ pub(crate) async fn run<'a>(config: &'a Config, deps: &'a ScenarioDeps<'a>) -> S
         token: deps.token,
         dispatched_at: deps.dispatched_at,
         dry_run: !config.comment_mode,
+        settle: deps.settle,
     };
     if let Some(refusal) = refuse_precondition(&check).await {
         return refusal;
@@ -109,10 +110,7 @@ async fn dispatch_and_poll<'a>(
     let mut owned = match run::dispatch(check.api, spec, inputs, harness.deps.dispatched_at).await {
         Ok(owned) => owned,
         Err(error) => {
-            return Err(Box::new(support::failure_without_run(
-                &context,
-                error.to_string(),
-            )));
+            return Err(Box::new(support::dispatch_failure(&context, &error)));
         }
     };
     let outcome = match owned.poll().await {
@@ -120,7 +118,9 @@ async fn dispatch_and_poll<'a>(
         Err(error) => {
             owned.cancel().await;
             let mut failure = support::failure_with_owned(&context, &owned, error.to_string());
-            cleanup_after_cancel(check, &owned, &mut failure.report).await;
+            if let Some(detail) = cleanup_after_cancel(check, &owned, &mut failure.report).await {
+                failure.report.notes.push(detail);
+            }
             return Err(Box::new(failure));
         }
     };
@@ -137,16 +137,19 @@ async fn finish<'a>(
     let observation = outcome.observation().clone();
     let mut report = support::report_for(&context_for(check), &owned, &observation);
     if let Some(status) = terminal_status(&outcome, &mut report) {
-        cleanup_after_cancel(check, &owned, &mut report).await;
+        let side_effect = cleanup_after_cancel(check, &owned, &mut report).await;
         if let Some(note) = owned.interruption_note() {
             report
                 .notes
                 .push(format!("the final observation failed: {note}"));
         }
-        return ScenarioOutcome {
-            report,
-            status,
-            interrupted: owned.is_interrupted(),
+        return match side_effect {
+            Some(detail) => support::fail(report, detail),
+            None => ScenarioOutcome {
+                report,
+                status,
+                interrupted: owned.is_interrupted(),
+            },
         };
     }
     finish_completed(harness, check, &observation, report).await
@@ -206,6 +209,8 @@ struct CommentCheck<'a> {
     dispatched_at: chrono::DateTime<chrono::Utc>,
     /// Whether the run requested the workflow's dry run.
     dry_run: bool,
+    /// How long to wait before re-reading comments.
+    settle: std::time::Duration,
 }
 
 fn poll_budget(config: &Config) -> PollBudget {

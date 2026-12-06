@@ -34,8 +34,6 @@ const SECONDARY_LIMIT_WAIT: Duration = Duration::from_secs(60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// The page size used for every list request.
 const PAGE_SIZE: usize = 100;
-/// The largest number of comment pages a single read follows.
-const MAX_COMMENT_PAGES: u32 = 10;
 /// The largest number of pages a run, job, or artefact listing follows.
 const MAX_LIST_PAGES: u32 = 10;
 
@@ -107,6 +105,37 @@ impl OctocrabGitHub {
     async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, GitHubError> {
         let response = self.send(Method::Get, path, None).await?;
         parse_json(path, &response.body)
+    }
+
+    /// Follow every page of an uncounted array listing.
+    ///
+    /// The last permitted page is probed once more: a listing that exactly
+    /// fills the cap is complete, while a non-empty probe proves more pages
+    /// exist and the listing cannot be trusted.
+    async fn paged_array<T>(&self, base: &str) -> Result<Vec<T>, GitHubError>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        let mut items = Vec::new();
+        for page in 1..=MAX_LIST_PAGES {
+            let path = format!("{base}&page={page}");
+            let mut batch: Vec<T> = self.get_json(&path).await?;
+            let count = batch.len();
+            items.append(&mut batch);
+            if count < PAGE_SIZE {
+                return Ok(items);
+            }
+        }
+        let probe = format!("{base}&page={}", MAX_LIST_PAGES + 1);
+        let extra: Vec<T> = self.get_json(&probe).await?;
+        if extra.is_empty() {
+            Ok(items)
+        } else {
+            Err(GitHubError::TooManyPages {
+                path: base.to_owned(),
+                pages: MAX_LIST_PAGES,
+            })
+        }
     }
 
     /// Follow every page of a counted listing and refuse an incomplete result.
@@ -292,20 +321,7 @@ impl GitHubApi for OctocrabGitHub {
             "/repos/{}/{}/releases?per_page={PAGE_SIZE}",
             self.owner, self.repo
         );
-        let mut releases = Vec::new();
-        for page in 1..=MAX_LIST_PAGES {
-            let path = format!("{base}&page={page}");
-            let mut batch: Vec<Release> = self.get_json(&path).await?;
-            let count = batch.len();
-            releases.append(&mut batch);
-            if is_last_page(len_as_u64(&releases), None, count) {
-                return Ok(releases);
-            }
-        }
-        Err(GitHubError::TooManyPages {
-            path: base,
-            pages: MAX_LIST_PAGES,
-        })
+        self.paged_array(&base).await
     }
 
     async fn cancel_run(&self, run_id: u64) -> Result<(), GitHubError> {
@@ -337,25 +353,13 @@ impl GitHubApi for OctocrabGitHub {
         since: DateTime<Utc>,
     ) -> Result<Vec<IssueComment>, GitHubError> {
         let since = since.to_rfc3339_opts(SecondsFormat::Secs, true);
-        let mut comments = Vec::new();
-        for page in 1..=MAX_COMMENT_PAGES {
-            let path = format!(
-                "/repos/{}/{}/issues/{number}/comments?since={}&per_page={PAGE_SIZE}&page={page}",
-                self.owner,
-                self.repo,
-                encode(&since)
-            );
-            let mut batch: Vec<IssueComment> = self.get_json(&path).await?;
-            let count = batch.len();
-            comments.append(&mut batch);
-            if count < PAGE_SIZE {
-                return Ok(comments);
-            }
-        }
-        Err(GitHubError::TooManyComments {
-            number,
-            pages: MAX_COMMENT_PAGES,
-        })
+        let base = format!(
+            "/repos/{}/{}/issues/{number}/comments?since={}&per_page={PAGE_SIZE}",
+            self.owner,
+            self.repo,
+            encode(&since)
+        );
+        self.paged_array(&base).await
     }
 
     async fn delete_issue_comment(&self, comment_id: u64) -> Result<(), GitHubError> {

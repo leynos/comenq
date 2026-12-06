@@ -26,8 +26,13 @@ pub(super) async fn poll_loop(
 ) -> Result<PollOutcome, RunError> {
     let mut waits = QueueWaits::new(budget.queue_timeout);
     let start = Instant::now();
+    let deadline = start + budget.run_timeout;
     loop {
-        let observation = observe(api, run_id).await?;
+        // A slow API call must not silently extend the whole-run budget.
+        let observation = match tokio::time::timeout_at(deadline, observe(api, run_id)).await {
+            Ok(result) => result?,
+            Err(_) => return Ok(PollOutcome::RunTimeout(Observation::unknown(run_id))),
+        };
         if observation.run.status.as_deref() == Some("completed") {
             return Ok(PollOutcome::Completed(observation));
         }

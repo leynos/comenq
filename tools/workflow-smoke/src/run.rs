@@ -15,9 +15,11 @@ use std::{future::Future, time::Duration};
 use crate::github::{GitHubApi, Job, WorkflowRun};
 
 mod correlation;
+mod error;
 mod poll;
 
-pub(crate) use correlation::{DispatchSpec, RunError, dispatch};
+pub(crate) use correlation::{DispatchSpec, dispatch};
+pub(crate) use error::RunError;
 use poll::{cancel_run, observe, poll_loop};
 
 /// The polling budget for one run.
@@ -66,6 +68,14 @@ pub(crate) struct Observation {
 }
 
 impl Observation {
+    /// A placeholder for a run whose state could not be read.
+    pub(crate) fn unknown(run_id: u64) -> Self {
+        Self {
+            run: unknown_run(run_id),
+            jobs: Vec::new(),
+        }
+    }
+
     /// The run status, or `unknown` when GitHub omitted it.
     pub(crate) fn status(&self) -> &str {
         self.run.status.as_deref().unwrap_or("unknown")
@@ -190,10 +200,7 @@ impl<'a> OwnedRun<'a> {
                     Ok(observation) => observation,
                     Err(error) => {
                         self.interruption_note = Some(error.to_string());
-                        Observation {
-                            run: unknown_run(run_id),
-                            jobs: Vec::new(),
-                        }
+                        Observation::unknown(run_id)
                     }
                 };
                 PollOutcome::Interrupted(observation)
@@ -242,7 +249,7 @@ fn title_contains(run: &WorkflowRun, token: &str) -> bool {
 }
 
 fn is_title_separator(character: char) -> bool {
-    !(character.is_ascii_alphanumeric() || character == '-')
+    !(character.is_ascii_alphanumeric() || character == '-' || character == '_')
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@
 //! correlation token, and the workflow source enter here and are passed to the
 //! scenarios as explicit dependencies.
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
@@ -48,6 +48,8 @@ pub(crate) struct ScenarioDeps<'a> {
     pub(crate) dispatched_at: DateTime<Utc>,
     /// The local checkout's HEAD revision, for binding runner evidence.
     pub(crate) local_revision: Option<String>,
+    /// How long to wait before re-reading comments after a change.
+    pub(crate) settle: Duration,
 }
 
 /// The checkout-backed workflow source used by the live harness.
@@ -80,6 +82,7 @@ pub(crate) async fn run(config: &Config) -> ExitStatus {
             token: &token,
             dispatched_at: Utc::now(),
             local_revision: local_revision.clone(),
+            settle: Duration::from_secs(5),
         };
         let outcome = delayed_comment::run(config, &deps).await;
         outcome.report.emit(summary_path.as_deref());
@@ -96,6 +99,7 @@ pub(crate) async fn run(config: &Config) -> ExitStatus {
             token: &token,
             dispatched_at: Utc::now(),
             local_revision: local_revision.clone(),
+            settle: Duration::from_secs(5),
         };
         let outcome = release_dry_run::run(config, &deps).await;
         outcome.report.emit(summary_path.as_deref());

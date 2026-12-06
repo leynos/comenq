@@ -22,23 +22,30 @@ const COMMENT_STEP: &str = "Comment on the pull request";
 const COMMENT_AUTHOR: &str = "github-actions[bot]";
 /// The label comment mode requires on the pull request.
 const REQUIRED_LABEL: &str = "workflow-smoke";
-/// How long to wait before re-reading comments, so a comment GitHub has not
-/// indexed yet cannot be mistaken for an absence.
-const COMMENT_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Check the side effects of a run whose cleanup is confirmed terminal.
+///
+/// A dry run must have posted nothing; comment mode must remove the one
+/// comment it owns. Returns a failure detail so the scenario can fail even
+/// when the terminal status would otherwise be a runner-availability report.
 pub(super) async fn cleanup_after_cancel(
     check: &CommentCheck<'_>,
     owned: &crate::run::OwnedRun<'_>,
     report: &mut ScenarioReport,
-) {
-    if check.dry_run || !owned.cleanup().is_some_and(Cleanup::is_terminal) {
-        return;
+) -> Option<String> {
+    if !owned.cleanup().is_some_and(Cleanup::is_terminal) {
+        return None;
     }
-    if let Err(detail) = cleanup_token_comment(check, report).await {
-        report
-            .notes
-            .push(format!("comment cleanup failed: {detail}"));
+    if check.dry_run {
+        return confirm_absence(check)
+            .await
+            .err()
+            .map(|detail| format!("comment absence check failed: {detail}"));
     }
+    cleanup_token_comment(check, report)
+        .await
+        .err()
+        .map(|detail| format!("comment cleanup failed: {detail}"))
 }
 
 /// Verify a completed run without mutating GitHub state.
@@ -74,7 +81,7 @@ async fn verify_dry_run(
     validation: Result<(), String>,
 ) -> Result<Option<u64>, String> {
     let step = check_step_conclusion(observation, COMMENT_STEP, "skipped");
-    let absent = assert_no_token_comment(check).await;
+    let absent = confirm_absence(check).await;
     match combine_all([validation, step, absent]) {
         Ok(()) => {
             report
@@ -192,17 +199,21 @@ async fn delete_comment(
 
 /// Re-read the comments after a settle interval and confirm none carries the
 /// token, so a comment that GitHub had not indexed yet is not mistaken for an
-/// absence.
-async fn ensure_no_token_comment(check: &CommentCheck<'_>) -> Result<(), String> {
+/// absence or a completed deletion.
+async fn recheck_absent(check: &CommentCheck<'_>, failure: &str) -> Result<(), String> {
     if !list_token_comments(check).await?.is_empty() {
-        return Err("the comment survived deletion".to_owned());
+        return Err(failure.to_owned());
     }
-    tokio::time::sleep(COMMENT_SETTLE).await;
+    tokio::time::sleep(check.settle).await;
     if list_token_comments(check).await?.is_empty() {
         Ok(())
     } else {
-        Err("the comment survived deletion".to_owned())
+        Err(failure.to_owned())
     }
+}
+
+async fn ensure_no_token_comment(check: &CommentCheck<'_>) -> Result<(), String> {
+    recheck_absent(check, "the comment survived deletion").await
 }
 
 fn verify_runners(
@@ -312,10 +323,9 @@ pub(super) async fn check_comment_precondition(
     Ok(())
 }
 
-async fn assert_no_token_comment(check: &CommentCheck<'_>) -> Result<(), String> {
-    if list_token_comments(check).await?.is_empty() {
-        Ok(())
-    } else {
-        Err("the dry run left a token-bearing comment".to_owned())
-    }
+/// Confirm no token-bearing comment is present, re-reading after a settle
+/// interval so a comment GitHub has not indexed yet is not mistaken for an
+/// absence.
+async fn confirm_absence(check: &CommentCheck<'_>) -> Result<(), String> {
+    recheck_absent(check, "the dry run left a token-bearing comment").await
 }

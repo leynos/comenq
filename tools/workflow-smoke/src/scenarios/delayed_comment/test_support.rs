@@ -56,6 +56,7 @@ pub(super) fn deps<'a>(api: &'a dyn GitHubApi) -> ScenarioDeps<'a> {
         token: TOKEN,
         dispatched_at: start(),
         local_revision: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+        settle: Duration::ZERO,
     }
 }
 

@@ -22,7 +22,7 @@ fn spec() -> DispatchSpec<'static> {
         workflow: "release-dry-run.yml",
         git_ref: "main",
         token: "smoke-token",
-        budget: budget(20, 60),
+        budget: budget(40, 60),
     }
 }
 
@@ -110,8 +110,11 @@ async fn a_lost_dispatch_response_without_a_run_reports_an_unknown_outcome() {
         .err()
         .expect("an unconfirmed dispatch is fatal");
 
-    assert!(matches!(error, RunError::NoCorrelatedRun));
-    assert!(error.to_string().contains("outcome unknown"));
+    assert!(
+        matches!(error, RunError::DispatchOutcomeUnknown { .. }),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("dispatch outcome unknown"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -236,4 +239,43 @@ async fn two_matches_report_every_candidate_and_cancel_none() {
         }
         other => panic!("unexpected error: {other:?}"),
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupted_dispatch_reports_nothing_owned() {
+    let mut api = MockGitHubApi::new();
+    api.expect_dispatch_workflow()
+        .returning(|_, _, _| Ok(DispatchOutcome::Accepted));
+    api.expect_list_runs().times(0);
+
+    let call = super::correlation::DispatchCall {
+        spec: spec(),
+        inputs: json!({}),
+        dispatched_at: now(),
+    };
+    let result = super::correlation::dispatch_with(&api, call, async { Ok(()) }).await;
+
+    let error = result.err().expect("the interruption wins");
+    assert!(matches!(error, RunError::Interrupted), "{error:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_token_must_not_match_inside_an_underscore_segment() {
+    let mut api = MockGitHubApi::new();
+    api.expect_dispatch_workflow()
+        .returning(|_, _, _| Ok(DispatchOutcome::Accepted));
+    api.expect_list_runs().returning(|_, _| {
+        Ok(vec![run(
+            "queued",
+            None,
+            "Release Dry Run [smoke-token_extra]",
+        )])
+    });
+
+    let error = dispatch_once(&api)
+        .await
+        .err()
+        .expect("an underscore extends the segment");
+
+    assert!(matches!(error, RunError::NoCorrelatedRun), "{error:?}");
 }

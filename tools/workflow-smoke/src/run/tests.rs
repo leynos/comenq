@@ -166,7 +166,7 @@ async fn a_204_dispatch_waits_for_the_run_to_appear() {
             workflow: "release-dry-run.yml",
             git_ref: "main",
             token: "smoke-token",
-            budget: budget(20, 60),
+            budget: budget(40, 60),
         },
         json!({}),
         now(),

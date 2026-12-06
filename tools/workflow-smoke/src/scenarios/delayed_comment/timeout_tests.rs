@@ -40,6 +40,8 @@ async fn a_polling_error_preserves_the_owned_run() {
             _ => Ok(completed_run(&token, "cancelled")),
         }
     });
+    api.expect_list_issue_comments()
+        .returning(|_, _| Ok(Vec::new()));
 
     let outcome = run(&config(1, false), &deps(&api)).await;
 

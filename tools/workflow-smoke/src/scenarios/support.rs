@@ -187,6 +187,21 @@ pub(crate) fn failure_with_owned(
     }
 }
 
+/// Build a failure for a dispatch that produced no owned run.
+///
+/// An uncertain dispatch is reported as such, rather than as a definite
+/// "not dispatched", because a workflow may still have been accepted.
+pub(crate) fn dispatch_failure(
+    context: &ScenarioContext<'_>,
+    error: &crate::run::RunError,
+) -> ScenarioOutcome {
+    let mut outcome = failure_without_run(context, error.to_string());
+    if matches!(error, crate::run::RunError::DispatchOutcomeUnknown { .. }) {
+        outcome.report.status = "dispatch outcome unknown".to_owned();
+    }
+    outcome
+}
+
 /// Add a failure detail and return the outcome.
 pub(crate) fn fail(mut report: ScenarioReport, detail: String) -> ScenarioOutcome {
     report.notes.push(detail);

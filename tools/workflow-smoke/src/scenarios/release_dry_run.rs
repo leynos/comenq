@@ -100,10 +100,7 @@ async fn dispatch_and_poll<'a>(
     let mut owned = match run::dispatch(deps.api, spec, inputs, deps.dispatched_at).await {
         Ok(owned) => owned,
         Err(error) => {
-            return Err(Box::new(support::failure_without_run(
-                &context,
-                error.to_string(),
-            )));
+            return Err(Box::new(support::dispatch_failure(&context, &error)));
         }
     };
     let outcome = match owned.poll().await {
