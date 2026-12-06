@@ -26,6 +26,13 @@ pub(super) struct StubInvocation {
     args: Vec<String>,
 }
 
+impl StubInvocation {
+    /// Report whether this invocation ran `command`.
+    pub(super) fn is_command(&self, command: &str) -> bool {
+        self.name == command
+    }
+}
+
 /// Parse the stubbed command invocations from a fixture log.
 pub(super) fn stub_invocations(log: &str) -> Vec<StubInvocation> {
     log.lines()

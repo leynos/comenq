@@ -315,20 +315,28 @@ async fn foreground_run_uses_the_service_manager_queue_path() -> Result<(), Box<
 }
 
 #[tokio::test]
-async fn foreground_run_fails_without_a_manager_queue_path() -> Result<(), Box<dyn Error>> {
+async fn foreground_run_skips_without_a_manager_queue_path() -> Result<(), Box<dyn Error>> {
     let examples = parse(USERS_GUIDE)?;
     let example = foreground_run_example(&examples)?;
     let fixture = Fixture::new().await?;
     let output =
         run_operational_example_with_env(example, &fixture, &[("STUB_QUEUE_PATH", "")]).await?;
     assert!(
-        !output.status.success(),
-        "the example should fail without a queue path"
+        output.status.success(),
+        "the example should skip the daemon without a queue path"
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("does not set COMENQD_QUEUE_PATH"),
         "unexpected stderr: {stderr}"
+    );
+    let log = String::from_utf8(read_file(&fixture.stub_log())?)?;
+    let invocations = stub_invocations(&log);
+    assert!(
+        invocations
+            .iter()
+            .all(|invocation| !invocation.is_command("comenqd")),
+        "the daemon must not start without a queue path"
     );
     Ok(())
 }

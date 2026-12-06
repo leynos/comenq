@@ -302,13 +302,13 @@ case $environment in
     queue_path=$(decode_environment "${environment#COMENQD_QUEUE_PATH=}")
     ;;
 esac
-test -n "$queue_path" || {
+if [ -n "$queue_path" ]; then
+  COMENQD_QUEUE_PATH="$queue_path" \
+    comenqd --config ~/.config/comenqd/config.toml \
+    --github-token-file ~/.config/comenqd/token
+else
   echo "comenqd.service does not set COMENQD_QUEUE_PATH" >&2
-  exit 1
-}
-COMENQD_QUEUE_PATH="$queue_path" \
-  comenqd --config ~/.config/comenqd/config.toml \
-  --github-token-file ~/.config/comenqd/token
+fi
 ```
 
 When launched manually, `comenqd` creates missing parent components for its

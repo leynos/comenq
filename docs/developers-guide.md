@@ -317,9 +317,10 @@ classification in that test, so an unclassified example fails the suite.
 `test-support/src/doc_examples/properties.rs` property-tests marker round
 trips, closing-run lengths, duplicate identifiers, and unmarked fences. Run
 those checks with `cargo nextest run -p test-support --lib`. The TOML snippets
-are also deserialized into `comenqd::config::Config`, so an unknown key or a
-value of the wrong type fails the suite. That test-only check is why
-`crates/comenq` depends on `comenqd` with its `test-support` feature.
+are deserialized into `comenqd::config::Config`, which checks value types but
+accepts unknown fields. A separate `CONFIG_KEYS` check rejects a documented key
+absent from the daemon's list before deserialization. That test-only dependency
+is why `crates/comenq` depends on `comenqd` with its `test-support` feature.
 
 Pull requests run the suite once. In `ci.yml`'s `build-test` job the coverage
 step selects every workspace target and every feature (`all-targets` and
