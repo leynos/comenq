@@ -17,6 +17,7 @@ use mockall::predicate::eq;
 use crate::{
     config::{Config, ScenarioSelection},
     github::{DispatchOutcome, GitHubApi, IssueComment, Job, MockGitHubApi, Step, WorkflowRun},
+    runners::DeclaredWorkflow,
     scenarios::{FsWorkflowSource, ScenarioDeps},
 };
 
@@ -53,13 +54,21 @@ pub(super) const TOKEN: &str = "smoke-token";
 pub(super) fn deps<'a>(api: &'a dyn GitHubApi) -> ScenarioDeps<'a> {
     ScenarioDeps {
         api,
-        workflows: &FsWorkflowSource,
         token: TOKEN,
         dispatched_at: start(),
         local_revision: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
         settle: Duration::ZERO,
-        shutdown: &crate::scenarios::NoShutdown,
+        shutdown: crate::scenarios::Shutdown::default(),
         workflows_clean: true,
+        delayed_workflow: Some(
+            DeclaredWorkflow::load(
+                &FsWorkflowSource,
+                &root(),
+                &root().join(".github/workflows/delayed-pr-comment.yml"),
+            )
+            .map_err(|error| error.to_string()),
+        ),
+        release_workflow: None,
     }
 }
 

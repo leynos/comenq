@@ -18,6 +18,7 @@ use rstest::fixture;
 use crate::{
     config::{Config, ScenarioSelection},
     github::{DispatchOutcome, GitHubApi, Job, MockGitHubApi, WorkflowRun},
+    runners::DeclaredWorkflow,
     scenarios::{FsWorkflowSource, ScenarioDeps},
 };
 
@@ -57,7 +58,6 @@ pub(super) const TOKEN: &str = "smoke-token";
 pub(super) fn deps<'a>(api: &'a dyn GitHubApi) -> ScenarioDeps<'a> {
     ScenarioDeps {
         api,
-        workflows: &FsWorkflowSource,
         token: TOKEN,
         dispatched_at: Utc
             .with_ymd_and_hms(2026, 12, 6, 10, 30, 0)
@@ -65,8 +65,17 @@ pub(super) fn deps<'a>(api: &'a dyn GitHubApi) -> ScenarioDeps<'a> {
             .expect("valid timestamp"),
         local_revision: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
         settle: Duration::ZERO,
-        shutdown: &crate::scenarios::NoShutdown,
+        shutdown: crate::scenarios::Shutdown::default(),
         workflows_clean: true,
+        delayed_workflow: None,
+        release_workflow: Some(
+            DeclaredWorkflow::load(
+                &FsWorkflowSource,
+                &root(),
+                &root().join(".github/workflows/release-dry-run.yml"),
+            )
+            .map_err(|error| error.to_string()),
+        ),
     }
 }
 

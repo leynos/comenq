@@ -113,11 +113,11 @@ async fn dispatch_and_poll<'a>(
         inputs,
         dispatched_at: harness.deps.dispatched_at,
     };
-    let mut owned = match run::dispatch(check.api, call, harness.deps.shutdown.shutdown()).await {
+    let mut owned = match run::dispatch(check.api, call, harness.deps.shutdown.wait()).await {
         Ok(owned) => owned,
         Err(error) => return Err(dispatch_failure(&context, check, &error)),
     };
-    let outcome = match owned.poll(harness.deps.shutdown.shutdown()).await {
+    let outcome = match owned.poll(harness.deps.shutdown.wait()).await {
         Ok(outcome) => outcome,
         Err(error) => {
             owned.cancel().await;

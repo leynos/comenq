@@ -9,10 +9,10 @@ use crate::{
     github::{GitHubApi, IssueComment, Step},
     report::ScenarioReport,
     run::{Cleanup, Observation},
-    runners::{self, DeclaredWorkflow},
+    runners,
 };
 
-use super::{CommentCheck, Harness, WORKFLOW, support};
+use super::{CommentCheck, Harness, support};
 
 /// The step that performs the wait.
 const WAIT_STEP: &str = "Validate inputs and wait";
@@ -241,14 +241,15 @@ fn verify_runners(
         harness.deps.workflows_clean,
     )?;
     let config = harness.config;
-    let declared = DeclaredWorkflow::load(
-        harness.deps.workflows,
-        &support::repo_root(config),
-        &support::workflow_path(config, WORKFLOW),
-    )
-    .map_err(|error| error.to_string())?;
+    let declared = harness
+        .deps
+        .delayed_workflow
+        .as_ref()
+        .ok_or_else(|| "the delayed-comment workflow was not loaded".to_owned())?
+        .as_ref()
+        .map_err(Clone::clone)?;
     let verification = runners::verify(
-        &declared,
+        declared,
         &observation.jobs,
         config.expected_label_prefix.as_deref(),
     )

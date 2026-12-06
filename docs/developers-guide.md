@@ -528,7 +528,9 @@ COMENQ_SMOKE_LIVE=1 make smoke-workflows \
 `--scenario` selects `all` (the default), `delayed-comment`, or
 `release-dry-run`. `--ref` selects the branch or tag to dispatch, and defaults
 to `main`. The checkout running the harness must match that ref, because the
-runner checks read its workflow YAML. The GitHub workflow
+runner checks read its workflow YAML. Commit workflow changes before running:
+runner evidence is refused when the tracked workflow files differ from `HEAD`
+or the run's `head_sha` differs from the local `HEAD`. The GitHub workflow
 `.github/workflows/workflow-smoke.yml` is manual-only and performs that
 checkout for a CI-hosted run.
 

@@ -15,7 +15,7 @@ use crate::{
     release_baseline::ReleaseBaseline,
     report::{ExitStatus, ScenarioReport},
     run::{self, Observation, PollBudget, PollOutcome},
-    runners::{self, DeclaredWorkflow},
+    runners,
 };
 
 use super::{ScenarioDeps, ScenarioOutcome, support};
@@ -102,13 +102,13 @@ async fn dispatch_and_poll<'a>(
         inputs,
         dispatched_at: deps.dispatched_at,
     };
-    let mut owned = match run::dispatch(deps.api, call, deps.shutdown.shutdown()).await {
+    let mut owned = match run::dispatch(deps.api, call, deps.shutdown.wait()).await {
         Ok(owned) => owned,
         Err(error) => {
             return Err(Box::new(support::dispatch_failure(&context, &error)));
         }
     };
-    let outcome = match owned.poll(deps.shutdown.shutdown()).await {
+    let outcome = match owned.poll(deps.shutdown.wait()).await {
         Ok(outcome) => outcome,
         Err(error) => {
             owned.cancel().await;
@@ -299,14 +299,14 @@ fn verify_runners(
         deps.local_revision.as_deref(),
         deps.workflows_clean,
     )?;
-    let declared = DeclaredWorkflow::load(
-        deps.workflows,
-        &support::repo_root(config),
-        &support::workflow_path(config, WORKFLOW),
-    )
-    .map_err(|error| error.to_string())?;
+    let declared = deps
+        .release_workflow
+        .as_ref()
+        .ok_or_else(|| "the release dry-run workflow was not loaded".to_owned())?
+        .as_ref()
+        .map_err(Clone::clone)?;
     let verification = runners::verify(
-        &declared,
+        declared,
         &observation.jobs,
         config.expected_label_prefix.as_deref(),
     )
