@@ -243,9 +243,21 @@ fn validate_budget(cli: &Cli) -> Result<(), ConfigError> {
         ScenarioSelection::All => 2,
         ScenarioSelection::DelayedComment | ScenarioSelection::ReleaseDryRun => 1,
     };
-    let per_scenario = cli
-        .queue_timeout_minutes
-        .saturating_add(cli.run_timeout_minutes);
+    validate_scenario_budget(
+        scenarios,
+        cli.queue_timeout_minutes,
+        cli.run_timeout_minutes,
+    )
+}
+
+/// Refuse a per-scenario timeout pair whose sequential worst case, plus the
+/// reporting margin, would outlive the host job.
+fn validate_scenario_budget(
+    scenarios: u64,
+    queue_minutes: u64,
+    run_minutes: u64,
+) -> Result<(), ConfigError> {
+    let per_scenario = queue_minutes.saturating_add(run_minutes);
     let total = scenarios
         .saturating_mul(per_scenario)
         .saturating_add(HOST_JOB_MARGIN_MINUTES);

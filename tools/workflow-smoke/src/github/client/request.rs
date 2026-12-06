@@ -109,6 +109,37 @@ pub(super) fn is_rate_limited(
         || body.to_ascii_lowercase().contains("rate limit")
 }
 
+/// Return the wait a rate-limited response asks for, if it is one.
+///
+/// The `Retry-After` and a primary-limit reset are both honoured; the larger
+/// wins. The reset is used only when the remaining count is exhausted. With
+/// neither header present, the caller's fallback applies.
+pub(super) fn rate_limit_wait(
+    status: u16,
+    headers: &http::HeaderMap,
+    body: &str,
+    now: DateTime<Utc>,
+    fallback: Duration,
+) -> Option<Duration> {
+    let retry_after = retry_after_delay(headers);
+    let remaining = headers
+        .get("x-ratelimit-remaining")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    if !is_rate_limited(status, retry_after, remaining.as_deref(), body) {
+        return None;
+    }
+    let reset_wait = if remaining.as_deref() == Some("0") {
+        headers
+            .get("x-ratelimit-reset")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| parse_reset_delay(value, now))
+    } else {
+        None
+    };
+    Some(retry_after.max(reset_wait).unwrap_or(fallback))
+}
+
 pub(super) fn encode(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {

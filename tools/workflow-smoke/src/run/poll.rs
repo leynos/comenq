@@ -50,13 +50,13 @@ pub(super) async fn poll_loop(
 
 /// Per-job runner-wait tracking, so one continuously queued job can time out
 /// while other jobs are still running.
-struct QueueWaits {
+pub(super) struct QueueWaits {
     timeout: Duration,
     since: BTreeMap<String, Instant>,
 }
 
 impl QueueWaits {
-    fn new(timeout: Duration) -> Self {
+    pub(super) fn new(timeout: Duration) -> Self {
         Self {
             timeout,
             since: BTreeMap::new(),
@@ -65,7 +65,7 @@ impl QueueWaits {
 
     /// Refresh the map: start a timer for each job waiting runner-free, and
     /// drop entries for jobs that finished or acquired a runner.
-    fn observe(&mut self, jobs: &[Job], now: Instant) {
+    pub(super) fn observe(&mut self, jobs: &[Job], now: Instant) {
         let waiting: Vec<&str> = jobs
             .iter()
             .filter(|job| !is_finished(job) && job.is_queued_without_runner())
@@ -79,14 +79,14 @@ impl QueueWaits {
     }
 
     /// Report whether any job has waited at least the queue timeout.
-    fn exhausted(&self, now: Instant) -> bool {
+    pub(super) fn exhausted(&self, now: Instant) -> bool {
         self.since
             .values()
             .any(|since| now.saturating_duration_since(*since) >= self.timeout)
     }
 
     /// The shortest remaining wait across the tracked jobs.
-    fn remaining(&self, now: Instant, fallback: Duration) -> Duration {
+    pub(super) fn remaining(&self, now: Instant, fallback: Duration) -> Duration {
         self.since
             .values()
             .map(|since| {

@@ -24,6 +24,7 @@ uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 mockall = "0.15.0"
+proptest = { workspace = true }
 rstest = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

@@ -222,3 +222,6 @@ pub(crate) fn runner_note(verification: &crate::runners::RunnerVerification) -> 
         format!("verified runners: {}", assignments.join("; "))
     }
 }
+
+#[cfg(test)]
+mod property_tests;

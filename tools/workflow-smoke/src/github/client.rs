@@ -14,7 +14,7 @@ mod request;
 
 use request::{
     ArtifactList, DispatchDetails, JobList, Method, PullRequestResponse, RawResponse, RunList,
-    encode, is_rate_limited, parse_json, parse_reset_delay, retry_after_delay,
+    encode, parse_json,
 };
 
 use super::{
@@ -179,33 +179,12 @@ impl OctocrabGitHub {
 
     /// Return the wait a rate-limited response asks for, if it is one.
     fn retry_wait(&self, response: &RawResponse) -> Option<Duration> {
-        let retry_after = retry_after_delay(&response.headers);
-        let remaining = response
-            .headers
-            .get("x-ratelimit-remaining")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        if !is_rate_limited(
+        request::rate_limit_wait(
             response.status,
-            retry_after,
-            remaining.as_deref(),
+            &response.headers,
             &response.body,
-        ) {
-            return None;
-        }
-        let reset_wait = if remaining.as_deref() == Some("0") {
-            response
-                .headers
-                .get("x-ratelimit-reset")
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| parse_reset_delay(value, Utc::now()))
-        } else {
-            None
-        };
-        Some(
-            retry_after
-                .max(reset_wait)
-                .unwrap_or(self.secondary_limit_wait),
+            Utc::now(),
+            self.secondary_limit_wait,
         )
     }
 }
@@ -347,5 +326,7 @@ impl GitHubApi for OctocrabGitHub {
 
 #[cfg(test)]
 mod rate_limit_tests;
+#[cfg(test)]
+mod retry_property_tests;
 #[cfg(test)]
 mod tests;

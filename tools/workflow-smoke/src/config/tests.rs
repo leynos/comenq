@@ -8,10 +8,14 @@
 use std::path::PathBuf;
 
 use clap::Parser;
+use proptest::prelude::*;
 use rstest::{fixture, rstest};
 use tempfile::TempDir;
 
-use super::{Cli, Config, ConfigError, MAX_DELAY_MINUTES, ScenarioSelection};
+use super::{
+    Cli, Config, ConfigError, HOST_JOB_MARGIN_MINUTES, HOST_JOB_TIMEOUT_MINUTES, MAX_DELAY_MINUTES,
+    ScenarioSelection, validate_scenario_budget,
+};
 
 /// The temporary checkout and the valid command line that points at it.
 struct Setup {
@@ -173,4 +177,31 @@ fn scenario_selection_limits_the_run(mut setup: Setup) {
         .expect("the configuration is valid");
     assert!(!config.runs_delayed_comment());
     assert!(config.runs_release_dry_run());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
+    fn the_budget_check_matches_the_saturating_sum(
+        scenarios in 1u64..=2,
+        queue_minutes in 0u64..=200,
+        run_minutes in 0u64..=200,
+    ) {
+        let total = scenarios
+            .saturating_mul(queue_minutes.saturating_add(run_minutes))
+            .saturating_add(HOST_JOB_MARGIN_MINUTES);
+        let result = validate_scenario_budget(scenarios, queue_minutes, run_minutes);
+        prop_assert_eq!(result.is_err(), total > HOST_JOB_TIMEOUT_MINUTES);
+        match result {
+            Err(ConfigError::BudgetTooLong {
+                total_minutes,
+                max_minutes,
+            }) => {
+                prop_assert_eq!(total_minutes, total);
+                prop_assert_eq!(max_minutes, HOST_JOB_TIMEOUT_MINUTES);
+            }
+            other => prop_assert!(other.is_ok(), "unexpected result: {other:?}"),
+        }
+    }
 }
