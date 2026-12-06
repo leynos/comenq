@@ -142,30 +142,34 @@ async fn finish<'a>(
             interrupted: owned.is_interrupted(),
         };
     }
-    let comment = match verify_completed_run(
-        config,
-        deps.workflows,
-        check,
-        &observation,
-        &mut report,
-    )
-    .await
-    {
-        Ok(comment) => comment,
-        Err(detail) => {
-            // A dry run that left a comment is evidence of a workflow fault;
-            // leave it in place. Comment mode is responsible for its comment.
-            let detail = if check.dry_run {
-                detail
-            } else {
-                match cleanup_token_comment(check, &mut report).await {
-                    Ok(()) => detail,
-                    Err(cleanup) => format!("{detail}; cleanup also failed: {cleanup}"),
-                }
-            };
-            return support::fail(report, detail);
-        }
-    };
+    finish_completed(config, deps, check, &observation, report).await
+}
+
+/// Verify a completed run, remove its comment, and report the outcome.
+async fn finish_completed<'a>(
+    config: &Config,
+    deps: &'a ScenarioDeps<'a>,
+    check: &CommentCheck<'a>,
+    observation: &run::Observation,
+    mut report: ScenarioReport,
+) -> ScenarioOutcome {
+    let comment =
+        match verify_completed_run(config, deps.workflows, check, observation, &mut report).await {
+            Ok(comment) => comment,
+            Err(detail) => {
+                // A dry run that left a comment is evidence of a workflow fault;
+                // leave it in place. Comment mode is responsible for its comment.
+                let detail = if check.dry_run {
+                    detail
+                } else {
+                    match cleanup_token_comment(check, &mut report).await {
+                        Ok(()) => detail,
+                        Err(cleanup) => format!("{detail}; cleanup also failed: {cleanup}"),
+                    }
+                };
+                return support::fail(report, detail);
+            }
+        };
     if let Some(comment_id) = comment
         && let Err(detail) = delete_verified_comment(check, comment_id, &mut report).await
     {
