@@ -292,12 +292,18 @@ async fn foreground_run_uses_the_service_manager_queue_path() -> Result<(), Box<
     let fixture = Fixture::new().await?;
     let queue_path = fixture
         .root()
-        .join("state dir/$dollar/back\\slash/\"quote\"/comenq/queue");
+        .join("state dir/$dollar/back\\slash/\"quote\"/back`tick/line\nbreak/comenq/queue");
     let queue_value = queue_path.display().to_string();
     let output = run_operational_example_with_env(
         example,
         &fixture,
-        &[("STUB_QUEUE_PATH", queue_value.as_str())],
+        &[
+            ("STUB_QUEUE_PATH", queue_value.as_str()),
+            // Neighbouring assignments must not leak into the queue path,
+            // whether they come before or after it.
+            ("STUB_QUEUE_BEFORE", "RUST_LOG=debug"),
+            ("STUB_QUEUE_AFTER", "COMENQ_EXTRA=/tmp/other path"),
+        ],
     )
     .await?;
     assert!(

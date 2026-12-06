@@ -32,11 +32,18 @@ pub(super) const FIXTURE_USER: &str = "fixture-user";
 /// path override, and each argument as unit-separator-delimited fields.
 ///
 /// The basename keeps the log parseable when the fixture directory contains
-/// spaces, and separate fields preserve argument boundaries and context.
+/// spaces, separate fields preserve argument boundaries and context, and
+/// newlines become record separators so one invocation stays on one line.
 const LOG_INVOCATION: &str = concat!(
+    "log_field() {\n",
+    "  printf '%s' \"$1\" | tr '\\n' '\\036'\n",
+    "}\n",
     "{\n",
-    "  printf '%s\\037%s\\037%s' \"${0##*/}\" \"$PWD\" \"${COMENQD_QUEUE_PATH-}\"\n",
-    "  for argument in \"$@\"; do printf '\\037%s' \"$argument\"; done\n",
+    "  printf '%s\\037%s\\037%s' \"${0##*/}\" \"$(log_field \"$PWD\")\" \\\n",
+    "    \"$(log_field \"${COMENQD_QUEUE_PATH-}\")\"\n",
+    "  for argument in \"$@\"; do\n",
+    "    printf '\\037%s' \"$(log_field \"$argument\")\"\n",
+    "  done\n",
     "  printf '\\n'\n",
     "} >> \"$STUB_LOG\"\n",
 );
@@ -46,23 +53,33 @@ fn stub_script(extra: &str) -> String {
     format!("#!/bin/sh\n{LOG_INVOCATION}{extra}exit 0\n")
 }
 
-/// Stub fragment that reports the user manager's resolved queue path.
+/// Stub fragment that reports the user manager's resolved environment.
 ///
-/// systemd quotes an entry and escapes `\\`, `"`, `$`, tabs, and newlines
-/// when needed; the stub reproduces that formatting so the guide's decoder
-/// is exercised against realistic output.
+/// systemd prints space-separated assignments, quotes an entry and escapes
+/// `\\`, `"`, `$`, tabs, and newlines when needed. The stub reproduces that
+/// formatting so the guide's parser is exercised against realistic output;
+/// `STUB_QUEUE_BEFORE` and `STUB_QUEUE_AFTER` add further assignments.
 const SHOW_QUEUE: &str = concat!(
+    "format_entry() {\n",
+    "  case \"$1\" in\n",
+    "    '') ;;\n",
+    "    *[!A-Za-z0-9_./:@,+%#{}~^=-]*)\n",
+    "      value=$(printf '%s' \"$1\" |\n",
+    "        sed -z -e 's/\\\\/\\\\\\\\/g' -e 's/\"/\\\\\"/g' -e 's/\\$/\\\\$/g' \\\n",
+    "          -e 's/`/\\\\`/g' -e 's/\\t/\\\\t/g' -e 's/\\r/\\\\r/g' \\\n",
+    "          -e 's/\\n/\\\\n/g')\n",
+    "      entries=\"$entries \\\"$value\\\"\"\n",
+    "      ;;\n",
+    "    *) entries=\"$entries $1\" ;;\n",
+    "  esac\n",
+    "}\n",
     "case \" $* \" in\n",
     "  *\" show \"*)\n",
-    "    case \"$STUB_QUEUE_PATH\" in\n",
-    "      *[!A-Za-z0-9_./-]*)\n",
-    "        value=$(printf '%s' \"$STUB_QUEUE_PATH\" |\n",
-    "          sed -e 's/\\\\/\\\\\\\\/g' -e 's/\"/\\\\\"/g' -e 's/\\$/\\\\$/g' |\n",
-    "          sed -e 's/\t/\\\\t/g')\n",
-    "        printf '\"COMENQD_QUEUE_PATH=%s\"\\n' \"$value\"\n",
-    "        ;;\n",
-    "      *) printf 'COMENQD_QUEUE_PATH=%s\\n' \"$STUB_QUEUE_PATH\" ;;\n",
-    "    esac\n",
+    "    entries=\n",
+    "    format_entry \"${STUB_QUEUE_BEFORE-}\"\n",
+    "    format_entry \"COMENQD_QUEUE_PATH=${STUB_QUEUE_PATH-}\"\n",
+    "    format_entry \"${STUB_QUEUE_AFTER-}\"\n",
+    "    printf '%s\\n' \"${entries# }\"\n",
     "    ;;\n",
     "esac\n",
 );

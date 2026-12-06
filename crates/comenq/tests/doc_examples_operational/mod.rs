@@ -33,15 +33,20 @@ impl StubInvocation {
     }
 }
 
+/// Restore a log field, undoing the newline escaping in `LOG_INVOCATION`.
+fn decode_field(field: &str) -> String {
+    field.replace('\u{1e}', "\n")
+}
+
 /// Parse the stubbed command invocations from a fixture log.
 pub(super) fn stub_invocations(log: &str) -> Vec<StubInvocation> {
     log.lines()
         .filter_map(|line| {
             let mut fields = line.split(FIELD_SEPARATOR);
-            let name = fields.next()?.to_owned();
-            let cwd = PathBuf::from(fields.next()?);
-            let queue_path = fields.next()?.to_owned();
-            let args = fields.map(str::to_owned).collect();
+            let name = decode_field(fields.next()?);
+            let cwd = PathBuf::from(decode_field(fields.next()?));
+            let queue_path = decode_field(fields.next()?);
+            let args = fields.map(decode_field).collect();
             Some(StubInvocation {
                 name,
                 cwd,

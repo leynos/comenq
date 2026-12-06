@@ -271,7 +271,9 @@ Then start the daemon with the same configuration. The example configuration
 selects `${CREDENTIALS_DIRECTORY}/token`, a placeholder that only a systemd
 unit supplies, so pass the token file explicitly. The unit also supplies
 `COMENQD_QUEUE_PATH`, which its manager resolves from `%S`; a foreground shell
-does not inherit it. Read the unit's resolved value and pass it explicitly:
+does not inherit it. Read the unit's resolved value and pass it explicitly. The
+value may hold several space-separated assignments, so select the queue path
+from the assignment list:
 
 <!-- tested-example: foreground-run -->
 ```bash
@@ -284,24 +286,63 @@ decode_environment() {
       \\) char=${input:0:1}
           input=${input:1}
           case $char in
+            a) char=$'\a' ;;
+            b) char=$'\b' ;;
+            f) char=$'\f' ;;
             n) char=$'\n' ;;
+            r) char=$'\r' ;;
             t) char=$'\t' ;;
+            v) char=$'\v' ;;
           esac ;;
     esac
     output+=$char
   done
   printf '%s' "$output"
 }
+
+# systemd prints Environment as space-separated assignments. Print each
+# assignment on its own line, keeping quoted entries together.
+split_environment() {
+  local input=$1 assignment= in_quotes=0 char escaped
+  while [ -n "$input" ]; do
+    char=${input:0:1}
+    input=${input:1}
+    case $char in
+      \\)
+        escaped=${input:0:1}
+        input=${input:1}
+        assignment+=$char$escaped
+        ;;
+      '"')
+        in_quotes=$((1 - in_quotes))
+        ;;
+      ' ')
+        if [ "$in_quotes" -eq 1 ]; then
+          assignment+=$char
+        else
+          printf '%s\n' "$assignment"
+          assignment=
+        fi
+        ;;
+      *)
+        assignment+=$char
+        ;;
+    esac
+  done
+  printf '%s\n' "$assignment"
+}
+
 environment=$(systemctl --user show comenqd.service \
   --property=Environment --value)
-environment=${environment#\"}
-environment=${environment%\"}
 queue_path=
-case $environment in
-  COMENQD_QUEUE_PATH=*)
-    queue_path=$(decode_environment "${environment#COMENQD_QUEUE_PATH=}")
-    ;;
-esac
+while IFS= read -r assignment; do
+  case $assignment in
+    COMENQD_QUEUE_PATH=*)
+      queue_path=$(decode_environment \
+        "${assignment#COMENQD_QUEUE_PATH=}")
+      ;;
+  esac
+done <<< "$(split_environment "$environment")"
 if [ -n "$queue_path" ]; then
   COMENQD_QUEUE_PATH="$queue_path" \
     comenqd --config ~/.config/comenqd/config.toml \
