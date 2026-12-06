@@ -8,7 +8,9 @@
 //! still appearing or a duplicate title cannot be mistaken for ownership.
 //! Nothing is cancelled until ownership has been proven. Polling keeps
 //! separate queue and whole-run budgets, and a run that ends without success
-//! is cancelled before its failure is reported.
+//! is cancelled before its failure is reported. Deadlines and sleeps use
+//! `tokio::time`, which is the deliberate clock seam; paused-clock tests
+//! control it.
 
 use std::{future::Future, time::Duration};
 

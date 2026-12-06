@@ -82,6 +82,7 @@ pub(super) fn config() -> Config {
         run_timeout: Duration::from_secs(60),
         poll_interval: Duration::from_secs(10),
         workflow_dir: root().join(".github").join("workflows"),
+        step_summary: None,
     }
 }
 

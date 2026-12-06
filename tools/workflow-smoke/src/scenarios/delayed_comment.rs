@@ -7,8 +7,9 @@
 //!
 //! The scenario is composed from three steps: a precondition check, a
 //! dispatch-and-poll step, and a completion step that verifies the run and
-//! removes the comment. Time and the correlation token arrive from
-//! [`super::ScenarioDeps`]; nothing here reads the clock or a random source.
+//! removes the comment. The correlation token, dispatch time, and settle
+//! interval arrive from [`super::ScenarioDeps`]; the run modules use
+//! `tokio::time` for budgets, and nothing here reads the wall clock directly.
 
 use serde_json::json;
 

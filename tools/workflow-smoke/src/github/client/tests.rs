@@ -23,7 +23,7 @@ fn repo() -> RepoSlug {
     "leynos/comenq".parse().expect("the test slug parses")
 }
 
-fn adapter(server: &MockServer) -> OctocrabGitHub {
+pub(super) fn adapter(server: &MockServer) -> OctocrabGitHub {
     OctocrabGitHub::for_server("test-token", &repo(), server)
 }
 

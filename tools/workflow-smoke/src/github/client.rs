@@ -50,6 +50,7 @@ pub(crate) struct OctocrabGitHub {
     request_timeout: Duration,
     max_retry_wait: Duration,
     secondary_limit_wait: Duration,
+    clock: fn() -> DateTime<Utc>,
 }
 
 impl OctocrabGitHub {
@@ -80,6 +81,7 @@ impl OctocrabGitHub {
             request_timeout: REQUEST_TIMEOUT,
             max_retry_wait: MAX_RETRY_WAIT,
             secondary_limit_wait: SECONDARY_LIMIT_WAIT,
+            clock: Utc::now,
         }
     }
 
@@ -240,7 +242,7 @@ impl OctocrabGitHub {
 
     /// Return the wait a rate-limited response asks for, if it is one.
     fn retry_wait(&self, response: &RawResponse) -> Option<Duration> {
-        request::rate_limit_wait(response, Utc::now(), self.secondary_limit_wait)
+        request::rate_limit_wait(response, (self.clock)(), self.secondary_limit_wait)
     }
 }
 
@@ -372,6 +374,8 @@ impl GitHubApi for OctocrabGitHub {
     }
 }
 
+#[cfg(test)]
+mod clock_tests;
 #[cfg(test)]
 mod rate_limit_tests;
 #[cfg(test)]

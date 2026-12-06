@@ -185,10 +185,5 @@ fn render_list(output: &mut String, heading: &str, items: &[String]) {
     }
 }
 
-/// The path in `GITHUB_STEP_SUMMARY`, when GitHub set it.
-pub(crate) fn step_summary_path() -> Option<std::path::PathBuf> {
-    std::env::var_os("GITHUB_STEP_SUMMARY").map(std::path::PathBuf::from)
-}
-
 #[cfg(test)]
 mod tests;

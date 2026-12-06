@@ -135,6 +135,8 @@ pub(crate) struct Config {
     pub(crate) poll_interval: Duration,
     /// The checkout directory holding the workflow YAML.
     pub(crate) workflow_dir: PathBuf,
+    /// The step-summary file GitHub set for this run, when any.
+    pub(crate) step_summary: Option<PathBuf>,
 }
 
 impl Config {
@@ -156,7 +158,9 @@ impl Config {
                     .ok()
                     .filter(|value| !value.is_empty())
             });
-        Self::from_cli(cli, live, token)
+        let mut config = Self::from_cli(cli, live, token)?;
+        config.step_summary = step_summary_from(env::var_os("GITHUB_STEP_SUMMARY"));
+        Ok(config)
     }
 
     /// Validate already-collected values.
@@ -191,6 +195,7 @@ impl Config {
             run_timeout: Duration::from_secs(cli.run_timeout_minutes * 60),
             poll_interval: Duration::from_secs(cli.poll_interval_seconds),
             workflow_dir: cli.workflow_dir,
+            step_summary: None,
         })
     }
 
@@ -265,6 +270,13 @@ fn validate_delay_budget(cli: &Cli) -> Result<(), ConfigError> {
         });
     }
     Ok(())
+}
+
+/// Interpret `GITHUB_STEP_SUMMARY` without touching the process environment.
+pub(crate) fn step_summary_from(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
 }
 
 /// The largest wait that fits inside `run_timeout_minutes` with headroom for

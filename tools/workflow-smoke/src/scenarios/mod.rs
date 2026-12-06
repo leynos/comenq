@@ -14,6 +14,8 @@ use std::{path::Path, time::Duration};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+use revision::{GitRevision, RevisionSource};
+
 use crate::{
     config::Config,
     github::{GitHubApi, OctocrabGitHub},
@@ -23,6 +25,7 @@ use crate::{
 
 mod delayed_comment;
 mod release_dry_run;
+mod revision;
 mod support;
 
 /// The result of one scenario.
@@ -71,8 +74,9 @@ pub(crate) async fn run(config: &Config) -> ExitStatus {
         }
     };
     let workflows = FsWorkflowSource;
-    let local_revision = support::local_revision(&support::repo_root(config));
-    let summary_path = report::step_summary_path();
+    let revisions = GitRevision;
+    let local_revision = revisions.local_revision(&support::repo_root(config));
+    let summary_path = config.step_summary.clone();
     let mut status = ExitStatus::Pass;
     if config.runs_delayed_comment() {
         let token = correlation_token();

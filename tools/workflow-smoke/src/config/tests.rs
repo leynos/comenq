@@ -249,3 +249,13 @@ fn a_release_only_run_ignores_the_unused_delay(mut setup: Setup) {
     assert!(config.runs_release_dry_run());
     assert!(!config.runs_delayed_comment());
 }
+
+#[test]
+fn the_step_summary_path_ignores_empty_values() {
+    assert_eq!(super::step_summary_from(None), None);
+    assert_eq!(super::step_summary_from(Some("".into())), None);
+    assert_eq!(
+        super::step_summary_from(Some("/tmp/workflow-smoke-summary".into())),
+        Some(PathBuf::from("/tmp/workflow-smoke-summary"))
+    );
+}

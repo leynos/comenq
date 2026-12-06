@@ -42,6 +42,7 @@ pub(super) fn config(delay_minutes: u32, comment_mode: bool) -> Config {
         run_timeout: Duration::from_secs(60),
         poll_interval: Duration::from_secs(10),
         workflow_dir: root().join(".github").join("workflows"),
+        step_summary: None,
     }
 }
 

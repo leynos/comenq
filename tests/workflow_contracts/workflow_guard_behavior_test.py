@@ -23,11 +23,14 @@ REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOWS = REPOSITORY_ROOT / ".github" / "workflows"
 DELAYED = WORKFLOWS / "delayed-pr-comment.yml"
 DRY_RUN = WORKFLOWS / "release-dry-run.yml"
+SMOKE = WORKFLOWS / "workflow-smoke.yml"
 
 DELAYED_JOB = "delayed-comment"
 VALIDATE_STEP = "Validate inputs and wait"
 POLICY_JOB = "assert-dry-run-policy"
 POLICY_STEP = "Assert the release stayed a dry run"
+SMOKE_JOB = "smoke"
+SMOKE_VALIDATE_STEP = "Validate the operator inputs"
 POLICY_VALUES = {
     "DRY_RUN": "true",
     "SHOULD_PUBLISH": "false",
@@ -152,3 +155,56 @@ def test_the_correct_policy_values_pass(tmp_path: pathlib.Path) -> None:
 
     assert completed.returncode == 0, completed.stderr
     assert "::error::" not in completed.stdout
+
+
+def _smoke_validation() -> str:
+    """Return the smoke workflow's operator-input validation script."""
+    return _run_block(SMOKE, SMOKE_JOB, SMOKE_VALIDATE_STEP)
+
+
+def _assert_smoke_validation(
+    variables: typ.Mapping[str, str],
+    *,
+    accepted: bool,
+    tmp_path: pathlib.Path,
+) -> None:
+    """Run the smoke validation and assert its disposition."""
+    completed, _ = _execute(_smoke_validation(), variables, tmp_path)
+    if accepted:
+        assert completed.returncode == 0, completed.stdout + completed.stderr
+        assert "::error::" not in completed.stdout
+    else:
+        assert completed.returncode != 0, completed.stdout
+        assert "::error::" in completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "accepted"),
+    [
+        ("SMOKE_PR_NUMBER", "", True),
+        ("SMOKE_PR_NUMBER", "1", True),
+        ("SMOKE_PR_NUMBER", "12345", True),
+        ("SMOKE_PR_NUMBER", "0", False),
+        ("SMOKE_PR_NUMBER", "-1", False),
+        ("SMOKE_PR_NUMBER", "1.5", False),
+        ("SMOKE_PR_NUMBER", "abc", False),
+        ("SMOKE_PR_NUMBER", "1 2", False),
+        ("EXPECTED_LABEL_PREFIX", "", True),
+        ("EXPECTED_LABEL_PREFIX", "namespace-profile-", True),
+        ("EXPECTED_LABEL_PREFIX", "a b", False),
+        ("EXPECTED_LABEL_PREFIX", "x;y", False),
+        ("EXPECTED_LABEL_PREFIX", "$(id)", False),
+        ("EXPECTED_LABEL_PREFIX", "a/b", False),
+    ],
+)
+def test_the_smoke_operator_input_validation(
+    variable: str,
+    value: str,
+    accepted: bool,
+    tmp_path: pathlib.Path,
+) -> None:
+    """Accept safe PR numbers and label prefixes and refuse everything else."""
+    variables = {"SMOKE_PR_NUMBER": "", "EXPECTED_LABEL_PREFIX": ""}
+    variables[variable] = value
+
+    _assert_smoke_validation(variables, accepted=accepted, tmp_path=tmp_path)
