@@ -13,9 +13,14 @@ use std::{
     time::Duration,
 };
 
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use mockall::predicate::eq;
 
-use crate::github::{GitHubError, MockGitHubApi};
+use crate::github::{
+    Artifact, DispatchOutcome, GitHubApi, GitHubError, IssueComment, Job, MockGitHubApi,
+    PullRequest, Release, RunFilter, WorkflowRun,
+};
 
 use super::poll::cancel_run;
 use super::test_support::{budget, queued_job, run};
@@ -222,4 +227,133 @@ async fn a_non_completed_poll_cancels_exactly_once() {
     owned.cancel_unless_completed(&outcome).await;
 
     assert_eq!(owned.cleanup(), Some(&Cleanup::Cancelled));
+}
+
+/// A GitHub API whose observations can stall at chosen points.
+struct StallingApi {
+    get_calls: AtomicUsize,
+    cancel_called: AtomicBool,
+    stall_final: bool,
+    stall_cancel: bool,
+}
+
+impl StallingApi {
+    /// Report whether the read at `call` should stall.
+    fn stalls(&self, call: usize) -> bool {
+        if self.stall_cancel {
+            return true;
+        }
+        self.stall_final && call == 1
+    }
+}
+
+#[async_trait]
+impl GitHubApi for StallingApi {
+    async fn dispatch_workflow(
+        &self,
+        _workflow: &str,
+        _git_ref: &str,
+        _inputs: serde_json::Value,
+    ) -> Result<DispatchOutcome, GitHubError> {
+        unimplemented!("cleanup tests never dispatch")
+    }
+
+    async fn get_run(&self, _run_id: u64) -> Result<WorkflowRun, GitHubError> {
+        let call = self.get_calls.fetch_add(1, Ordering::SeqCst);
+        if self.stalls(call) {
+            return std::future::pending::<Result<WorkflowRun, GitHubError>>().await;
+        }
+        if self.cancel_called.load(Ordering::SeqCst) {
+            Ok(run("completed", Some("cancelled"), "unrelated"))
+        } else {
+            Ok(run("queued", None, "Release Dry Run [smoke-token]"))
+        }
+    }
+
+    async fn list_runs(
+        &self,
+        _filter: &RunFilter,
+        _created_at: DateTime<Utc>,
+    ) -> Result<Vec<WorkflowRun>, GitHubError> {
+        unimplemented!("cleanup tests never list runs")
+    }
+
+    async fn list_jobs(&self, _run_id: u64) -> Result<Vec<Job>, GitHubError> {
+        Ok(vec![queued_job()])
+    }
+
+    async fn list_artifacts(&self, _run_id: u64) -> Result<Vec<Artifact>, GitHubError> {
+        unimplemented!("cleanup tests never list artefacts")
+    }
+
+    async fn list_releases(&self) -> Result<Vec<Release>, GitHubError> {
+        unimplemented!("cleanup tests never list releases")
+    }
+
+    async fn cancel_run(&self, _run_id: u64) -> Result<(), GitHubError> {
+        self.cancel_called.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn get_pull_request(&self, _number: u64) -> Result<PullRequest, GitHubError> {
+        unimplemented!("cleanup tests never read pull requests")
+    }
+
+    async fn list_issue_comments(
+        &self,
+        _number: u64,
+        _since: DateTime<Utc>,
+    ) -> Result<Vec<IssueComment>, GitHubError> {
+        unimplemented!("cleanup tests never list comments")
+    }
+
+    async fn delete_issue_comment(&self, _comment_id: u64) -> Result<(), GitHubError> {
+        unimplemented!("cleanup tests never delete comments")
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_final_observation_still_cancels() {
+    let api = StallingApi {
+        get_calls: AtomicUsize::new(0),
+        cancel_called: AtomicBool::new(false),
+        stall_final: true,
+        stall_cancel: false,
+    };
+    let mut owned = OwnedRun::new(&api, 7, None, budget(60, 120));
+    let shutdown = async {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        Ok(())
+    };
+
+    let outcome = owned
+        .poll(shutdown)
+        .await
+        .expect("an interruption is not an error");
+    owned.cancel_unless_completed(&outcome).await;
+
+    assert!(
+        matches!(outcome, PollOutcome::Interrupted(_)),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        owned.interruption_note(),
+        Some("the final observation timed out")
+    );
+    assert_eq!(owned.cleanup(), Some(&Cleanup::Cancelled));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_cancellation_lookup_is_bounded() {
+    let api = StallingApi {
+        get_calls: AtomicUsize::new(0),
+        cancel_called: AtomicBool::new(false),
+        stall_final: false,
+        stall_cancel: true,
+    };
+
+    let cleanup = cancel_run(&api, 7, Duration::from_secs(10)).await;
+
+    assert!(matches!(cleanup, Cleanup::Failed(_)), "{cleanup:?}");
+    assert_eq!(api.get_calls.load(Ordering::SeqCst), 1);
 }
