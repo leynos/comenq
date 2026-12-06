@@ -44,7 +44,14 @@ impl DeclaredWorkflow {
     ) -> Result<Self, RunnerError> {
         let loader = Loader { source, root };
         let mut declared = Self::default();
-        loader.collect(&mut declared, workflow, "")?;
+        loader.collect(
+            &mut declared,
+            workflow,
+            Branch {
+                prefix: "",
+                conditional: false,
+            },
+        )?;
         Ok(declared)
     }
 }
@@ -57,12 +64,20 @@ struct Loader<'a> {
     root: &'a Path,
 }
 
+/// One branch of the reusable-workflow tree.
+struct Branch<'a> {
+    /// The caller's job-name prefix.
+    prefix: &'a str,
+    /// Whether a caller in this branch is conditional.
+    conditional: bool,
+}
+
 impl Loader<'_> {
     fn collect(
         &self,
         declared: &mut DeclaredWorkflow,
         path: &Path,
-        prefix: &str,
+        branch: Branch<'_>,
     ) -> Result<(), RunnerError> {
         let text = self.source.read(path).map_err(|source| RunnerError::Read {
             path: path.to_path_buf(),
@@ -85,11 +100,19 @@ impl Loader<'_> {
                 });
             };
             let name = job.get("name").and_then(Value::as_str).unwrap_or(job_id);
-            let full_name = qualify(prefix, name);
+            let full_name = qualify(branch.prefix, name);
+            let conditional = branch.conditional || job.get("if").is_some();
             if let Some(uses) = job.get("uses").and_then(Value::as_str) {
                 if let Some(relative) = uses.strip_prefix("./") {
                     let callee = self.root.join(relative);
-                    self.collect(declared, &callee, &full_name)?;
+                    self.collect(
+                        declared,
+                        &callee,
+                        Branch {
+                            prefix: &full_name,
+                            conditional,
+                        },
+                    )?;
                 }
                 continue;
             }
@@ -98,7 +121,7 @@ impl Loader<'_> {
             declared.jobs.push(DeclaredJob {
                 name: full_name,
                 labels,
-                conditional: job.get("if").is_some(),
+                conditional,
             });
         }
         Ok(())

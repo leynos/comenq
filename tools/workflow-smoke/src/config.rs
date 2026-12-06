@@ -32,6 +32,13 @@ pub(crate) enum ScenarioSelection {
     ReleaseDryRun,
 }
 
+impl ScenarioSelection {
+    /// Report whether this set includes the delayed-comment scenario.
+    fn runs_delayed_comment(self) -> bool {
+        matches!(self, Self::All | Self::DelayedComment)
+    }
+}
+
 /// The raw command-line arguments.
 #[derive(Debug, Parser)]
 #[command(
@@ -200,7 +207,9 @@ impl Config {
         if cli.queue_timeout_minutes == 0 || cli.run_timeout_minutes == 0 {
             return Err(ConfigError::ZeroTimeout);
         }
-        validate_delay_budget(cli)?;
+        if cli.scenario.runs_delayed_comment() {
+            validate_delay_budget(cli)?;
+        }
         validate_budget(cli)?;
         if !cli.workflow_dir.is_dir() {
             return Err(ConfigError::WorkflowDirMissing(cli.workflow_dir.clone()));

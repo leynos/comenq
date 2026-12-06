@@ -235,3 +235,17 @@ fn the_maximum_delay_keeps_setup_headroom() {
     assert_eq!(super::maximum_delay_minutes(10), 0);
     assert_eq!(super::maximum_delay_minutes(1_000), 340);
 }
+
+#[rstest]
+fn a_release_only_run_ignores_the_unused_delay(mut setup: Setup) {
+    setup.cli.scenario = ScenarioSelection::ReleaseDryRun;
+    setup.cli.delay_minutes = 340;
+    setup.cli.run_timeout_minutes = 10;
+    setup.cli.pr_number = None;
+
+    let config = Config::from_cli(setup.cli, true, Some("token".to_owned()))
+        .expect("the release scenario does not use the delay");
+
+    assert!(config.runs_release_dry_run());
+    assert!(!config.runs_delayed_comment());
+}

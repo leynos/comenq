@@ -261,3 +261,37 @@ async fn a_dispatch_whose_outcome_is_unknown_fails_without_owning_a_run() {
             .any(|note| note.contains("outcome unknown"))
     );
 }
+
+#[rstest]
+#[tokio::test]
+async fn a_release_is_reported_even_when_the_artefact_listing_fails(mut captured: Captured) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    captured.api.expect_list_releases().returning(move || {
+        if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+            Ok(Vec::new())
+        } else {
+            Ok(vec![crate::github::Release {
+                id: 42,
+                draft: false,
+                assets: Vec::new(),
+            }])
+        }
+    });
+    expect_completed_run(&mut captured.api, Arc::clone(&captured.store), "success");
+    captured
+        .api
+        .expect_list_jobs()
+        .returning(|_| Ok(passing_jobs()));
+    captured
+        .api
+        .expect_list_artifacts()
+        .returning(|_| Err(GitHubError::Transport("artefact listing failed".to_owned())));
+
+    let outcome = run(&config(), &deps(&captured.api)).await;
+
+    assert_eq!(outcome.status, ExitStatus::Failure);
+    let notes = outcome.report.notes.join("\n");
+    assert!(notes.contains("release 42"), "{notes}");
+    assert!(notes.contains("artefact check failed"), "{notes}");
+}

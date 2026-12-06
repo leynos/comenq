@@ -196,8 +196,11 @@ pub(crate) fn dispatch_failure(
     error: &crate::run::RunError,
 ) -> ScenarioOutcome {
     let mut outcome = failure_without_run(context, error.to_string());
-    if matches!(error, crate::run::RunError::DispatchOutcomeUnknown { .. }) {
-        outcome.report.status = "dispatch outcome unknown".to_owned();
+    // None of these errors establishes that the dispatch call itself was
+    // rejected: a workflow may have been accepted even when no run was found.
+    outcome.report.status = "dispatch outcome unknown".to_owned();
+    if matches!(error, crate::run::RunError::Interrupted) {
+        outcome.interrupted = true;
     }
     outcome
 }

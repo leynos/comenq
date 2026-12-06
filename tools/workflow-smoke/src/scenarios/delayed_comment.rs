@@ -144,7 +144,11 @@ async fn finish<'a>(
                 .push(format!("the final observation failed: {note}"));
         }
         return match side_effect {
-            Some(detail) => support::fail(report, detail),
+            Some(detail) => {
+                let mut outcome = support::fail(report, detail);
+                outcome.interrupted = owned.is_interrupted();
+                outcome
+            }
             None => ScenarioOutcome {
                 report,
                 status,

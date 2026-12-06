@@ -339,3 +339,27 @@ fn a_conditional_declared_job_may_be_absent() {
     };
     verify(&declared, &[], None).expect("a conditional job may not appear");
 }
+
+#[test]
+fn a_conditional_reusable_caller_makes_its_callees_conditional() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_workflow(
+        root.path(),
+        "callee.yml",
+        "jobs:\n  metadata:\n    runs-on: ubuntu-latest\n",
+    );
+    let caller = write_workflow(
+        root.path(),
+        "caller.yml",
+        "jobs:\n  release:\n    if: false\n    uses: ./.github/workflows/callee.yml\n",
+    );
+
+    let declared =
+        DeclaredWorkflow::load(&SOURCE, root.path(), &caller).expect("the workflow parses");
+
+    assert_eq!(declared.jobs.len(), 1);
+    assert!(
+        declared.jobs[0].conditional,
+        "a callee under a conditional caller may be skipped"
+    );
+}

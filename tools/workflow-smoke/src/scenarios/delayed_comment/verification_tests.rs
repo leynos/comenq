@@ -191,3 +191,33 @@ async fn a_dry_run_that_posts_during_a_cancelled_run_fails() {
             .any(|note| note.contains("comment absence check failed"))
     );
 }
+
+#[test]
+fn an_interrupted_dispatch_marks_the_scenario_interrupted() {
+    let context = crate::scenarios::support::ScenarioContext {
+        scenario: "delayed-comment",
+        token: "token",
+    };
+
+    let outcome =
+        crate::scenarios::support::dispatch_failure(&context, &crate::run::RunError::Interrupted);
+
+    assert_eq!(outcome.status, ExitStatus::Failure);
+    assert!(outcome.interrupted);
+}
+
+#[test]
+fn a_missing_correlated_run_reports_an_unknown_outcome() {
+    let context = crate::scenarios::support::ScenarioContext {
+        scenario: "delayed-comment",
+        token: "token",
+    };
+
+    let outcome = crate::scenarios::support::dispatch_failure(
+        &context,
+        &crate::run::RunError::NoCorrelatedRun,
+    );
+
+    assert_eq!(outcome.report.status, "dispatch outcome unknown");
+    assert!(!outcome.interrupted);
+}

@@ -25,6 +25,7 @@ pub(super) async fn poll_loop(
     budget: PollBudget,
 ) -> Result<PollOutcome, RunError> {
     let mut waits = QueueWaits::new(budget.queue_timeout);
+    let mut run_queued: Option<Instant> = None;
     let start = Instant::now();
     let deadline = start + budget.run_timeout;
     loop {
@@ -37,18 +38,33 @@ pub(super) async fn poll_loop(
             return Ok(PollOutcome::Completed(observation));
         }
         let now = Instant::now();
+        // A queued run can be observed before its jobs are listed, so the run
+        // itself starts the queue timer until a job acquires a runner.
+        run_queued = match observation.run.status.as_deref() {
+            Some("queued") => Some(run_queued.unwrap_or(now)),
+            _ => None,
+        };
         waits.observe(&observation.jobs, now);
-        if waits.exhausted(now) {
+        if run_queued
+            .is_some_and(|since| now.saturating_duration_since(since) >= budget.queue_timeout)
+            || waits.exhausted(now)
+        {
             return Ok(PollOutcome::QueueTimeout(observation));
         }
         let elapsed = now.saturating_duration_since(start);
         if elapsed >= budget.run_timeout {
             return Ok(PollOutcome::RunTimeout(observation));
         }
+        let run_queue_remaining = run_queued.map_or(budget.run_timeout, |since| {
+            budget
+                .queue_timeout
+                .saturating_sub(now.saturating_duration_since(since))
+        });
         let sleep = budget
             .interval
             .min(budget.run_timeout.saturating_sub(elapsed))
-            .min(waits.remaining(now, budget.run_timeout.saturating_sub(elapsed)));
+            .min(waits.remaining(now, budget.run_timeout.saturating_sub(elapsed)))
+            .min(run_queue_remaining);
         tokio::time::sleep(sleep).await;
     }
 }

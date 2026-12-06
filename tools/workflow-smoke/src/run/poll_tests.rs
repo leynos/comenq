@@ -180,3 +180,20 @@ async fn a_whole_run_budget_expiry_is_reported() {
 
     assert!(matches!(outcome, PollOutcome::RunTimeout(_)));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_queued_run_without_listed_jobs_reports_a_runner_fault() {
+    let mut api = MockGitHubApi::new();
+    api.expect_get_run()
+        .returning(|_| Ok(run("queued", None, "Release Dry Run [smoke-token]")));
+    api.expect_list_jobs().returning(|_| Ok(Vec::new()));
+
+    let outcome = poll_loop(&api, 7, budget(20, 60))
+        .await
+        .expect("polling succeeds");
+
+    assert!(
+        matches!(outcome, PollOutcome::QueueTimeout(_)),
+        "{outcome:?}"
+    );
+}

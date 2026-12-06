@@ -184,7 +184,12 @@ async fn check_side_effects(
     match (releases, artefacts) {
         (Ok(additions), Ok(())) if additions.is_empty() => Ok(()),
         (Ok(additions), Ok(())) => Err(format!("the dry run created {}", additions.join(", "))),
-        (Err(detail), Ok(())) | (Ok(_), Err(detail)) => Err(detail),
+        (Ok(additions), Err(artefacts)) if additions.is_empty() => Err(artefacts),
+        (Ok(additions), Err(artefacts)) => Err(format!(
+            "the dry run created {}; artefact check failed: {artefacts}",
+            additions.join(", ")
+        )),
+        (Err(releases), Ok(())) => Err(releases),
         (Err(releases), Err(artefacts)) => {
             Err(format!("{releases}; artefact check failed: {artefacts}"))
         }
