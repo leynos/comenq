@@ -275,11 +275,33 @@ does not inherit it. Read the unit's resolved value and pass it explicitly:
 
 <!-- tested-example: foreground-run -->
 ```bash
+decode_environment() {
+  local input=$1 char output=
+  while [ -n "$input" ]; do
+    char=${input:0:1}
+    input=${input:1}
+    case $char in
+      \\) char=${input:0:1}
+          input=${input:1}
+          case $char in
+            n) char=$'\n' ;;
+            t) char=$'\t' ;;
+          esac ;;
+    esac
+    output+=$char
+  done
+  printf '%s' "$output"
+}
 environment=$(systemctl --user show comenqd.service \
   --property=Environment --value)
-queue_path=$(printf '%s\n' "$environment" |
-  xargs -n1 printf '%s\n' |
-  sed -n 's/^COMENQD_QUEUE_PATH=//p')
+environment=${environment#\"}
+environment=${environment%\"}
+queue_path=
+case $environment in
+  COMENQD_QUEUE_PATH=*)
+    queue_path=$(decode_environment "${environment#COMENQD_QUEUE_PATH=}")
+    ;;
+esac
 test -n "$queue_path" || {
   echo "comenqd.service does not set COMENQD_QUEUE_PATH" >&2
   exit 1
