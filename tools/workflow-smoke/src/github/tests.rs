@@ -24,4 +24,11 @@ fn queued_jobs_without_a_runner_are_detectable() {
         ..Job::default()
     };
     assert!(skipped.is_skipped());
+
+    let empty_name = Job {
+        status: Some("queued".to_owned()),
+        runner_name: Some(String::new()),
+        ..Job::default()
+    };
+    assert!(empty_name.is_queued_without_runner());
 }

@@ -47,7 +47,7 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
         token: &token,
     };
     if !dry_run && let Err(detail) = check_comment_precondition(api, pr_number).await {
-        return support::failure_without_run(&context, detail);
+        return support::refusal_without_run(&context, detail);
     }
     let check = CommentCheck {
         api,

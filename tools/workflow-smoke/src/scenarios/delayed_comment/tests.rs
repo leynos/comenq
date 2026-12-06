@@ -189,7 +189,7 @@ async fn comment_mode_refuses_a_closed_pull_request() {
 
     let outcome = run(&config(1, true), &api).await;
 
-    assert_eq!(outcome.status, ExitStatus::Failure);
+    assert_eq!(outcome.status, ExitStatus::Config);
     assert!(
         outcome
             .report
@@ -212,7 +212,7 @@ async fn comment_mode_refuses_an_unlabelled_pull_request() {
 
     let outcome = run(&config(1, true), &api).await;
 
-    assert_eq!(outcome.status, ExitStatus::Failure);
+    assert_eq!(outcome.status, ExitStatus::Config);
     assert!(
         outcome
             .report

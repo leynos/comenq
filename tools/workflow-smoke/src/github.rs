@@ -77,7 +77,7 @@ impl Job {
 
     /// Report whether the job is still waiting for a runner.
     pub(crate) fn is_queued_without_runner(&self) -> bool {
-        self.runner_name.is_none()
+        self.runner_name.as_deref().is_none_or(str::is_empty)
             && matches!(
                 self.status.as_deref(),
                 None | Some("queued" | "waiting" | "requested" | "pending")

@@ -204,7 +204,7 @@ impl OctocrabGitHub {
         };
         Some(
             retry_after
-                .or(reset_wait)
+                .max(reset_wait)
                 .unwrap_or(self.secondary_limit_wait),
         )
     }

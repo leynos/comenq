@@ -94,6 +94,17 @@ pub(crate) fn failure_without_run(
     }
 }
 
+/// Build a report for a refused prerequisite, reported as a configuration
+/// error.
+pub(crate) fn refusal_without_run(
+    context: &ScenarioContext<'_>,
+    detail: String,
+) -> ScenarioOutcome {
+    let mut outcome = failure_without_run(context, detail);
+    outcome.status = ExitStatus::Config;
+    outcome
+}
+
 /// Build a failure report for a run the harness owned and then lost.
 pub(crate) fn failure_with_owned(
     context: &ScenarioContext<'_>,

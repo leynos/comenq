@@ -84,6 +84,18 @@ impl Respond for SecondaryResetThenOk {
     }
 }
 
+struct ResetOutranksRetryAfter;
+
+impl Respond for ResetOutranksRetryAfter {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        let reset = Utc::now().timestamp() + 120;
+        ResponseTemplate::new(403)
+            .insert_header("x-ratelimit-remaining", "0")
+            .insert_header("retry-after", "1")
+            .insert_header("x-ratelimit-reset", reset.to_string())
+    }
+}
+
 struct ResetThenOk {
     calls: AtomicUsize,
 }
@@ -216,6 +228,30 @@ async fn a_reset_header_schedules_the_retry() {
         .await
         .expect("the server records requests");
     assert_eq!(requests.len(), 2);
+}
+
+#[tokio::test]
+async fn a_primary_reset_outranks_a_shorter_retry_after() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResetOutranksRetryAfter)
+        .mount(&server)
+        .await;
+
+    let error = adapter(&server)
+        .dispatch_workflow("delayed-pr-comment.yml", "main", json!({}))
+        .await
+        .expect_err("the reset wait exceeds the retry budget");
+
+    assert!(matches!(
+        error,
+        GitHubError::RetryAfterTooLong { wait_seconds: 120 }
+    ));
+    let requests = server
+        .received_requests()
+        .await
+        .expect("the server records requests");
+    assert_eq!(requests.len(), 1);
 }
 
 #[tokio::test]
