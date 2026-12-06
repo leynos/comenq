@@ -44,6 +44,7 @@ def _uses_refs(document: dict[str, typ.Any]) -> list[str]:
     """Return every ``uses:`` value in the document's jobs."""
 
     def from_job(job: dict[str, typ.Any]) -> typ.Iterator[str]:
+        """Yield the job-level and step-level ``uses:`` values of one job."""
         if "uses" in job:
             yield str(job["uses"])
         yield from (
