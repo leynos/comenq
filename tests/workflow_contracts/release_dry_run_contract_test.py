@@ -100,12 +100,18 @@ def test_the_policy_job_checks_all_three_outputs() -> None:
         assert f'"${variable}" != "{expected}"' in run, variable
 
 
+def _normalized(expression: typ.Any) -> str:
+    """Return an expression with every run of whitespace collapsed."""
+    return " ".join(str(expression).split())
+
+
 def test_the_release_workflow_vetoes_publishing_on_a_dry_run() -> None:
     """Refuse publication independently of the should-publish output."""
-    condition = str(_document(RELEASE)["jobs"]["release"]["if"])
-    assert "should_publish" in condition
-    assert "dry_run" in condition
-    assert "!fromJSON" in condition.replace(" ", ""), condition
+    condition = _normalized(_document(RELEASE)["jobs"]["release"]["if"])
+    assert condition == (
+        "${{ fromJSON(needs.metadata.outputs.should_publish) && "
+        "!fromJSON(needs.metadata.outputs.dry_run) }}"
+    ), condition
 
 
 def test_the_release_workflow_vetoes_artefact_upload_on_a_dry_run() -> None:
@@ -113,10 +119,12 @@ def test_the_release_workflow_vetoes_artefact_upload_on_a_dry_run() -> None:
     steps = _document(RELEASE)["jobs"]["build-packages"]["steps"]
     upload = [step for step in steps if step.get("name") == "Upload artefacts"]
     assert len(upload) == 1
-    condition = str(upload[0]["if"]).replace(" ", "")
-    assert "!fromJSON(needs.metadata.outputs.dry_run)" in condition
-    assert "should_upload_workflow_artifacts" in condition
-    assert "should_publish" in condition
+    condition = _normalized(upload[0]["if"])
+    assert condition == (
+        "${{ !fromJSON(needs.metadata.outputs.dry_run) && "
+        "(fromJSON(needs.metadata.outputs.should_upload_workflow_artifacts) || "
+        "fromJSON(needs.metadata.outputs.should_publish)) }}"
+    ), condition
 
 
 def test_the_release_triggers_and_concurrency_are_preserved() -> None:

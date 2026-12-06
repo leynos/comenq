@@ -11,9 +11,10 @@ use std::sync::{
 };
 
 use mockall::predicate::eq;
+use rstest::rstest;
 
 use crate::{
-    github::{IssueComment, Job, MockGitHubApi, PullRequest},
+    github::{GitHubError, IssueComment, Job, MockGitHubApi, PullRequest},
     report::ExitStatus,
 };
 
@@ -45,37 +46,17 @@ async fn a_dry_run_passes_with_a_skipped_comment_step() {
     );
 }
 
+#[rstest]
+#[case::shorter(0)]
+#[case::longer(2)]
 #[tokio::test]
-async fn a_wait_shorter_than_requested_fails() {
+async fn a_wait_outside_the_tolerance_fails(#[case] wait_minutes: i64) {
     let store = Arc::new(Mutex::new(String::new()));
     let mut api = MockGitHubApi::new();
     capture_token(&mut api, Arc::clone(&store));
     expect_completed_run(&mut api, Arc::clone(&store), "success");
     api.expect_list_jobs()
-        .returning(|_| Ok(vec![job("skipped", 0)]));
-    api.expect_list_issue_comments()
-        .returning(|_, _| Ok(Vec::new()));
-
-    let outcome = run(&config(1, false), &api).await;
-
-    assert_eq!(outcome.status, ExitStatus::Failure);
-    assert!(
-        outcome
-            .report
-            .notes
-            .iter()
-            .any(|note| note.contains("outside the accepted range"))
-    );
-}
-
-#[tokio::test]
-async fn a_wait_longer_than_tolerated_fails() {
-    let store = Arc::new(Mutex::new(String::new()));
-    let mut api = MockGitHubApi::new();
-    capture_token(&mut api, Arc::clone(&store));
-    expect_completed_run(&mut api, Arc::clone(&store), "success");
-    api.expect_list_jobs()
-        .returning(|_| Ok(vec![job("skipped", 2)]));
+        .returning(move |_| Ok(vec![job("skipped", wait_minutes)]));
     api.expect_list_issue_comments()
         .returning(|_, _| Ok(Vec::new()));
 
@@ -219,6 +200,30 @@ async fn comment_mode_refuses_an_unlabelled_pull_request() {
             .notes
             .iter()
             .any(|note| note.contains("lacks the workflow-smoke label"))
+    );
+}
+
+#[tokio::test]
+async fn comment_mode_reports_an_api_failure_as_a_failure() {
+    let mut api = MockGitHubApi::new();
+    api.expect_get_pull_request().returning(|_| {
+        Err(GitHubError::Http {
+            method: "GET",
+            path: "/pulls/167".to_owned(),
+            status: 500,
+            body: "boom".to_owned(),
+        })
+    });
+
+    let outcome = run(&config(1, true), &api).await;
+
+    assert_eq!(outcome.status, ExitStatus::Failure);
+    assert!(
+        outcome
+            .report
+            .notes
+            .iter()
+            .any(|note| note.contains("HTTP 500"))
     );
 }
 

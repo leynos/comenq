@@ -218,22 +218,33 @@ fn find_step<'a>(observation: &'a Observation, name: &str) -> Option<&'a Step> {
         .find(|step| step.name == name)
 }
 
+/// A refused comment-mode prerequisite, or an API failure while checking it.
+pub(super) enum PreconditionError {
+    /// The GitHub API could not be read.
+    Api(String),
+    /// The pull request is closed or lacks the required label.
+    Refused(String),
+}
+
 pub(super) async fn check_comment_precondition(
     api: &dyn GitHubApi,
     number: u64,
-) -> Result<(), String> {
+) -> Result<(), PreconditionError> {
     let pull = api
         .get_pull_request(number)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| PreconditionError::Api(error.to_string()))?;
     if pull.state != "open" {
-        return Err(format!("pull request #{} is {}", pull.number, pull.state));
+        return Err(PreconditionError::Refused(format!(
+            "pull request #{} is {}",
+            pull.number, pull.state
+        )));
     }
     if !pull.labels.iter().any(|label| label == REQUIRED_LABEL) {
-        return Err(format!(
+        return Err(PreconditionError::Refused(format!(
             "pull request #{} lacks the {REQUIRED_LABEL} label",
             pull.number
-        ));
+        )));
     }
     Ok(())
 }

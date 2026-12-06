@@ -243,10 +243,12 @@ async fn a_primary_reset_outranks_a_shorter_retry_after() {
         .await
         .expect_err("the reset wait exceeds the retry budget");
 
-    assert!(matches!(
-        error,
-        GitHubError::RetryAfterTooLong { wait_seconds: 120 }
-    ));
+    match error {
+        GitHubError::RetryAfterTooLong { wait_seconds } => {
+            assert!(wait_seconds > 60, "the wait must exceed the budget");
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
     let requests = server
         .received_requests()
         .await

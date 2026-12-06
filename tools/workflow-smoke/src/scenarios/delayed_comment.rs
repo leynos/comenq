@@ -20,7 +20,9 @@ use super::{ScenarioOutcome, support};
 
 mod verify;
 
-use verify::{check_comment_precondition, cleanup_after_cancel, verify_completed_run};
+use verify::{
+    PreconditionError, check_comment_precondition, cleanup_after_cancel, verify_completed_run,
+};
 
 /// The dispatched workflow.
 const WORKFLOW: &str = "delayed-pr-comment.yml";
@@ -46,8 +48,11 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
         scenario: SCENARIO,
         token: &token,
     };
-    if !dry_run && let Err(detail) = check_comment_precondition(api, pr_number).await {
-        return support::refusal_without_run(&context, detail);
+    if !dry_run && let Err(error) = check_comment_precondition(api, pr_number).await {
+        return match error {
+            PreconditionError::Refused(detail) => support::refusal_without_run(&context, detail),
+            PreconditionError::Api(detail) => support::failure_without_run(&context, detail),
+        };
     }
     let check = CommentCheck {
         api,
