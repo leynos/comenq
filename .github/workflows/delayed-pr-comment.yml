@@ -1,4 +1,15 @@
 name: delayed-pr-comment
+
+# Manual rehearsal of the delayed-comment path: wait, then post one comment on
+# a pull request. Every input reaches the shell through `env:`, never through
+# `${{ }}` inside a `run:` body, so a dispatcher cannot inject shell syntax.
+# The job is owned here rather than delegated to the shared reusable workflow
+# so the live smoke harness can verify its runner, dry-run switch, and wait
+# duration from this repository's own YAML.
+#
+# The delay is capped at 340 minutes. The job timeout is 350 minutes, above
+# that cap: GitHub cancels a job at 360 minutes, so the cap leaves ten minutes
+# for setup and the comment step.
 on:
   workflow_dispatch:
     inputs:
@@ -7,20 +18,87 @@ on:
         required: true
         type: number
       delay_minutes:
-        description: 'Minutes to wait before commenting (0 to 345)'
+        description: 'Minutes to wait before commenting (0 to 340)'
         required: true
         type: number
       message:
         description: 'Comment body'
         required: true
         type: string
+      dry_run:
+        description: 'Wait and report the planned comment without posting it'
+        required: false
+        type: boolean
+        default: false
+      correlation_id:
+        description: 'Token that identifies this run in its title'
+        required: false
+        type: string
+        default: ''
+
+run-name: >-
+  ${{ inputs.correlation_id &&
+      format('delayed-pr-comment [{0}]', inputs.correlation_id) ||
+      'delayed-pr-comment' }}
 
 jobs:
   delayed-comment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
     permissions:
       pull-requests: write # needed to post comments
-    uses: leynos/shared-actions/.github/workflows/delayed-pr-comment.yml@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f # shared-actions PR 706 merge, 2026-11-24
-    with:
-      pr_number: ${{ inputs.pr_number }}
-      delay_minutes: ${{ inputs.delay_minutes }}
-      message: ${{ inputs.message }}
+    steps:
+      - name: Validate inputs and wait
+        shell: bash
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+          DELAY_MINUTES: ${{ inputs.delay_minutes }}
+        run: |
+          set -euo pipefail
+          max_delay=340
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]] || [[ "$PR_NUMBER" =~ ^0+$ ]]; then
+            echo "::error::pr_number must be a positive whole number."
+            exit 1
+          fi
+          if [[ ! "$DELAY_MINUTES" =~ ^[0-9]{1,3}$ ]] \
+            || (( 10#$DELAY_MINUTES > max_delay )); then
+            echo "::error::delay_minutes must be a whole number from 0 to ${max_delay}."
+            exit 1
+          fi
+          secs=$(( 10#$DELAY_MINUTES * 60 ))
+          echo "Waiting ${secs} seconds before commenting on #${PR_NUMBER}."
+          sleep "$secs"
+      - name: Comment on the pull request
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          MESSAGE: ${{ inputs.message }}
+        run: |
+          set -euo pipefail
+          body_file="$(mktemp)"
+          printf '%s' "$MESSAGE" > "$body_file"
+          gh pr comment "$PR_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --body-file "$body_file"
+      - name: Write dry-run summary
+        if: ${{ inputs.dry_run }}
+        shell: bash
+        env:
+          CORRELATION_ID: ${{ inputs.correlation_id }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          DELAY_MINUTES: ${{ inputs.delay_minutes }}
+          MESSAGE: ${{ inputs.message }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Delayed PR comment dry run"
+            echo
+            echo "- Correlation ID: \`${CORRELATION_ID:-none}\`"
+            echo "- Pull request: #${PR_NUMBER}"
+            echo "- Delay minutes: $((10#$DELAY_MINUTES))"
+            echo "- Comment: \`${MESSAGE}\`"
+            echo
+            echo "The comment was not posted."
+          } >> "$GITHUB_STEP_SUMMARY"

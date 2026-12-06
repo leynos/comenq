@@ -1,0 +1,118 @@
+name: Workflow smoke
+
+# Manual-only live verification of the repository-owned workflow paths.
+#
+# A run dispatches the delayed-comment and release dry-run workflows, follows
+# the runs it created, checks the runners GitHub assigned, and asserts that a
+# rehearsal leaves no comment or workflow artefact behind. Its release check
+# compares the releases and assets visible to this token against a baseline
+# taken before dispatch; draft releases are visible only to tokens with push
+# access, so the read-only workflow token cannot see them. It is deliberately
+# absent from pull-request, push, and scheduled triggers: only an operator can
+# start it, and comment mode needs a pull request labelled `workflow-smoke`.
+on:
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: 'Scenario set: all, delayed-comment, or release-dry-run'
+        required: false
+        type: string
+        default: release-dry-run
+      ref:
+        description: 'Branch or tag to dispatch from; it must contain this harness'
+        required: false
+        type: string
+        default: main
+      smoke_pr_number:
+        description: 'Pull request for the delayed-comment scenario'
+        required: false
+        type: string
+        default: ''
+      delay_minutes:
+        description: 'Requested wait for the delayed-comment scenario'
+        required: false
+        type: number
+        default: 1
+      comment_mode:
+        description: 'Post a real comment on a PR labelled workflow-smoke'
+        required: false
+        type: boolean
+        default: false
+      expected_label_prefix:
+        description: 'Require at least one runner label to carry this prefix'
+        required: false
+        type: string
+        default: ''
+      queue_timeout_minutes:
+        description: 'How long a run may stay queued before a runner fault'
+        required: false
+        type: number
+        default: 15
+      run_timeout_minutes:
+        description: 'How long one dispatched run may take in total'
+        required: false
+        type: number
+        default: 60
+
+concurrency:
+  group: workflow-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    # Above both default whole-run timeouts plus their queue budgets, so the
+    # harness normally reports before GitHub cancels the job. API waits are
+    # bounded by the harness budgets but are not a hard wall-clock guarantee.
+    timeout-minutes: 180
+    permissions:
+      actions: write # dispatch workflows and cancel the runs this job owns
+      contents: read # read the workflow YAML at the dispatched ref
+      pull-requests: write # comment mode posts and deletes one comment
+    env:
+      COMENQ_SMOKE_LIVE: '1'
+      COMENQ_SMOKE_REPO: ${{ github.repository }}
+      COMENQ_SMOKE_SCENARIO: ${{ inputs.scenarios }}
+      COMENQ_SMOKE_REF: ${{ inputs.ref }}
+      COMENQ_SMOKE_PR_NUMBER: ${{ inputs.smoke_pr_number }}
+      COMENQ_SMOKE_DELAY_MINUTES: ${{ inputs.delay_minutes }}
+      COMENQ_SMOKE_COMMENT_MODE: ${{ inputs.comment_mode }}
+      COMENQ_SMOKE_EXPECTED_LABEL_PREFIX: ${{ inputs.expected_label_prefix }}
+      COMENQ_SMOKE_QUEUE_TIMEOUT_MINUTES: ${{ inputs.queue_timeout_minutes }}
+      COMENQ_SMOKE_RUN_TIMEOUT_MINUTES: ${{ inputs.run_timeout_minutes }}
+      COMENQ_SMOKE_POLL_INTERVAL_SECONDS: '10'
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out the dispatched ref
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Setup Rust
+        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        with:
+          install-mold: 'true'
+      - name: Validate the operator inputs
+        shell: bash
+        env:
+          SCENARIOS: ${{ inputs.scenarios }}
+          SMOKE_PR_NUMBER: ${{ inputs.smoke_pr_number }}
+          EXPECTED_LABEL_PREFIX: ${{ inputs.expected_label_prefix }}
+        run: |
+          set -euo pipefail
+          if [[ "$SCENARIOS" != "release-dry-run" && -z "$SMOKE_PR_NUMBER" ]]; then
+            echo "::error::a delayed-comment smoke run requires smoke_pr_number."
+            exit 1
+          fi
+          if [[ -n "$SMOKE_PR_NUMBER" && ! "$SMOKE_PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::smoke_pr_number must be empty or a positive whole number."
+            exit 1
+          fi
+          if [[ -n "$EXPECTED_LABEL_PREFIX" \
+            && ! "$EXPECTED_LABEL_PREFIX" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::expected_label_prefix may contain only letters, digits, '.', '_' or '-'."
+            exit 1
+          fi
+      # Inputs reach the harness only as inherited step environment. Nothing
+      # is written to GITHUB_ENV and nothing is interpolated into a recipe.
+      - name: Run the live smoke harness
+        run: make smoke-workflows

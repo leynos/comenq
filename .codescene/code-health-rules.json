@@ -1,0 +1,25 @@
+{
+  "usage": "Unit-test modules share arrange/act/assert structure by design; structural duplication there is not a production maintainability signal.",
+  "rule_sets": [
+    {
+      "matching_content_path": "**/tests.rs",
+      "matching_content_path_doc": "Unit-test modules deliberately share fixture and assertion structure.",
+      "rules": [
+        {
+          "name": "Code Duplication",
+          "weight": 0.0
+        }
+      ]
+    },
+    {
+      "matching_content_path": "**/*_tests.rs",
+      "matching_content_path_doc": "Unit-test modules deliberately share fixture and assertion structure.",
+      "rules": [
+        {
+          "name": "Code Duplication",
+          "weight": 0.0
+        }
+      ]
+    }
+  ]
+}

@@ -6,6 +6,16 @@ policies contributors need in the meantime. See
 [docs/](docs/) for testing and library-rationale guides, and the "Building and
 testing" section of [README.md](README.md) for the `make` targets.
 
+## Workflow testing
+
+`make test-workflow-contracts` reads the workflow YAML and pins its shape. The
+live counterpart is `make smoke-workflows`, which dispatches the workflows and
+verifies the runs, runners, comments, and artefacts; see the "Live workflow
+smoke tests" section of [docs/developers-guide.md](docs/developers-guide.md).
+The live run supplements the static contracts and never replaces them: the
+contracts still run on every pull request, while the live harness is manual and
+opt-in.
+
 ## Workflow pins and Dependabot
 
 Dependabot owns the upgrade of GitHub Actions and reusable workflows, including

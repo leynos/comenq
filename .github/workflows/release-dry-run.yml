@@ -1,8 +1,25 @@
 name: Release Dry Run
 
+# A dispatchable rehearsal of the release workflow. The reusable call always
+# requests a dry run and no publishing, and the policy job refuses a run whose
+# metadata says otherwise. The pull-request trigger keeps the existing
+# regression coverage; the manual trigger lets the live smoke harness exercise
+# the same path without a pull request.
 'on':
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      correlation_id:
+        description: 'Token that identifies this run in its title'
+        required: false
+        type: string
+        default: ''
+
+run-name: >-
+  ${{ inputs.correlation_id &&
+      format('Release Dry Run [{0}]', inputs.correlation_id) ||
+      format('Release Dry Run: {0}', github.event.pull_request.title || github.ref_name) }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -13,3 +30,32 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       dry-run: true
+      publish: false
+
+  assert-dry-run-policy:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions: {}
+    env:
+      DRY_RUN: ${{ needs.release.outputs.dry_run }}
+      SHOULD_PUBLISH: ${{ needs.release.outputs.should_publish }}
+      SHOULD_UPLOAD_WORKFLOW_ARTIFACTS: ${{ needs.release.outputs.should_upload_workflow_artifacts }}
+    steps:
+      - name: Assert the release stayed a dry run
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          if [[ "$DRY_RUN" != "true" ]]; then
+            echo "::error::dry_run must be 'true', got '${DRY_RUN}'."
+            failed=1
+          fi
+          if [[ "$SHOULD_PUBLISH" != "false" ]]; then
+            echo "::error::should_publish must be 'false', got '${SHOULD_PUBLISH}'."
+            failed=1
+          fi
+          if [[ "$SHOULD_UPLOAD_WORKFLOW_ARTIFACTS" != "false" ]]; then
+            echo "::error::should_upload_workflow_artifacts must be 'false', got '${SHOULD_UPLOAD_WORKFLOW_ARTIFACTS}'."
+            failed=1
+          fi
+          exit "$failed"

@@ -33,6 +33,11 @@ stored layout. Await subscription, history paging, and their file cursors
 remain adapter concerns because they coordinate readers rather than express
 queue policy.
 
+The workspace also contains `tools/workflow-smoke`, a non-publishable binary
+used only by maintainers to rehearse the repository's GitHub Actions paths. It
+is not part of the client or daemon design; its ports and adapters are
+described under [Harness structure](#harness-structure).
+
 `comenq-domain` tests carry `proptest` properties beside the example-based
 cases: projected waits are monotone and respect each entry's floor,
 `entry_order` is a total order agreeing with `(order, enqueued_at, id)`,
@@ -472,6 +477,10 @@ remains usable when the network is unavailable.
 
 ## CodeScene coverage and the CV-005 contract
 
+`.codescene/code-health-rules.json` sets the Code Duplication weight to `0.0`
+for `**/tests.rs` and `**/*_tests.rs`, because repeated fixture setup in unit
+tests is intentional and is not the production duplication the rule targets.
+
 Main owns coverage publication (estate rule CV-005). A pull request measures
 coverage for its own ratchet check only, in the `build-test` job of `ci.yml`
 (`with-ratchet: 'true'`, `publish-artefact: 'false'`); it never contacts
@@ -494,6 +503,183 @@ run the target; `.github/cv005.toml` holds the repository name and nothing
 else. A Dependabot pull request merged by the automerge workflow fires no push
 event, so that merge publishes nothing until the next push to `main`
 (shared-actions #518 tracks the fix).
+
+## Live workflow smoke tests
+
+The static contracts in `tests/workflow_contracts` read workflow YAML; they do
+not dispatch it. `tools/workflow-smoke` is an opt-in harness that dispatches
+the repository-owned paths and verifies what GitHub actually did: the run it
+owns, the runners GitHub assigned, the job conclusions, and the comments,
+releases, and artefacts left behind. Release coverage compares the releases and
+assets visible to the token against a baseline captured before dispatch; GitHub
+shows draft releases only to tokens with push access, so a hosted
+`contents: read` token cannot see them. It supplements the static contracts; it
+does not replace them.
+
+The harness refuses to start unless both `COMENQ_SMOKE_LIVE=1` and an explicit
+repository (`--repo owner/name` or `COMENQ_SMOKE_REPO`) are present. Run it
+through the Make target:
+
+```sh
+COMENQ_SMOKE_LIVE=1 make smoke-workflows \
+  SMOKE_ARGS="--repo leynos/comenq --pr-number 167"
+```
+
+`--scenario` selects `all` (the default), `delayed-comment`, or
+`release-dry-run`. `--ref` selects the branch or tag to dispatch, and defaults
+to `main`. The checkout running the harness must match that ref, because the
+runner checks read its workflow YAML. Commit workflow changes before running:
+runner evidence is refused when the tracked workflow files differ from `HEAD`
+or the run's `head_sha` differs from the local `HEAD`. The GitHub workflow
+`.github/workflows/workflow-smoke.yml` is manual-only and performs that
+checkout for a CI-hosted run.
+
+### Harness options and environment
+
+Every option has an environment fallback. The repository must still be named
+explicitly, either with `--repo` or with `COMENQ_SMOKE_REPO`, so an unrelated
+variable cannot silently select one. `COMENQ_SMOKE_LIVE` and the token
+variables have no flags. The binary defaults to `all`; the hosted
+`workflow-smoke.yml` defaults to `release-dry-run`, so a default manual
+dispatch needs no pull request. Selecting `all` or `delayed-comment` requires a
+PR number, and the workflow refuses the run before dispatch if one is missing.
+
+| Flag                      | Environment                          | Default             | Purpose                                                     |
+| ------------------------- | ------------------------------------ | ------------------- | ----------------------------------------------------------- |
+| `--repo OWNER/NAME`       | `COMENQ_SMOKE_REPO`                  | none, required      | Repository to dispatch against                              |
+| `--scenario`              | `COMENQ_SMOKE_SCENARIO`              | `all`               | `all`, `delayed-comment`, or `release-dry-run`              |
+| `--ref`                   | `COMENQ_SMOKE_REF`                   | `main`              | Branch or tag to dispatch from                              |
+| `--pr-number`             | `COMENQ_SMOKE_PR_NUMBER`             | none                | Pull request for the delayed-comment scenario               |
+| `--delay-minutes`         | `COMENQ_SMOKE_DELAY_MINUTES`         | `1`                 | Requested wait; see the delay limit below                   |
+| `--comment-mode`          | `COMENQ_SMOKE_COMMENT_MODE`          | `false`             | Post and delete a real comment; takes an explicit boolean   |
+| `--expected-label-prefix` | `COMENQ_SMOKE_EXPECTED_LABEL_PREFIX` | none                | Require at least one assigned label to carry this prefix    |
+| `--queue-timeout-minutes` | `COMENQ_SMOKE_QUEUE_TIMEOUT_MINUTES` | `15`                | How long a job may stay queued without a runner             |
+| `--run-timeout-minutes`   | `COMENQ_SMOKE_RUN_TIMEOUT_MINUTES`   | `60`                | Whole-run budget                                            |
+| `--poll-interval-seconds` | `COMENQ_SMOKE_POLL_INTERVAL_SECONDS` | `10`                | Poll cadence                                                |
+| `--workflow-dir`          | `COMENQ_SMOKE_WORKFLOW_DIR`          | `.github/workflows` | Checkout directory the runner checks read (must match HEAD) |
+| none                      | `COMENQ_SMOKE_LIVE`                  | none                | Must be `1`; the harness refuses to run otherwise           |
+| none                      | `GH_TOKEN`, then `GITHUB_TOKEN`      | none, required      | Token used for every GitHub API call                        |
+
+### Workflow inputs
+
+`delayed-pr-comment.yml` accepts `pr_number`, `delay_minutes`, and `message`
+(required), plus two optional inputs. `dry_run` (boolean, default `false`)
+skips the comment step and writes the planned comment to the step summary
+instead. `correlation_id` (string, default empty) changes the run title to
+`delayed-pr-comment [<id>]`; the harness uses that token to find the run it
+dispatched. `release-dry-run.yml` accepts the same optional `correlation_id`,
+which changes its run title to `Release Dry Run [<id>]`; without it the title
+falls back to the pull-request title or ref name.
+
+### Delayed comment and release dry runs
+
+The delayed-comment scenario waits for the requested delay and, by default,
+dispatches the workflow with `dry_run: true`. It requires the comment step to
+be skipped, no comment to carry the run's token, and the measured wait to be
+within 30 seconds of the requested delay. Comment absence is checked on every
+completed or confirmed-terminal path, even when the run, its runners, its wait,
+or its skipped step also failed, and the comment list is re-read after a short
+settle interval. The workflow caps its own wait at 340 minutes and its job at
+350 minutes, but the harness also refuses a delay that cannot finish inside
+`--run-timeout-minutes` minus ten minutes of setup, so a 340-minute delay needs
+a much larger run budget than the default. The hosted job's 180-minute timeout
+bounds that budget further. Comment mode (`--comment-mode true`) is explicit:
+it requires an open pull request labelled `workflow-smoke`, posts one
+token-bearing comment as `github-actions[bot]`, deletes only that comment by
+identifier, and fails if it survives. If a comment-mode dispatch cannot be
+verified and discovery finds no owned run, the report says the outcome is
+unknown and names the token; because the harness cannot prove it owns a run,
+the operator must remove any late token-bearing comment manually.
+
+The release dry-run scenario dispatches `release-dry-run.yml`. It requires a
+successful run and metadata job, the four distinctly named matrix builds, a
+skipped publishing job, a successful `assert-dry-run-policy` job, no new
+release or release asset visible to the token, and no workflow artefacts. The
+release and asset baseline is captured before dispatch and checked after
+completion or a confirmed cancellation. An unexpected artefact is reported by
+identifier and name and is left in place as evidence; the harness never deletes
+artefacts. Because the hosted token has `contents: read`, it cannot see draft
+releases; the report says whether any draft was visible and the documentation
+does not claim full draft coverage.
+
+A GitHub `workflow_dispatch` trigger is only offered from the default branch.
+No live `workflow-smoke.yml` dispatch has run from this branch; the workflow
+can only be dispatched after it reaches the default branch. The release dry run
+also needs the pinned `determine-release-modes` action to accept
+`workflow_dispatch`; the upstream source at
+<https://github.com/leynos/shared-actions/blob/46fdc6895e463f3b4eb6f015cdb983ba4b4e705f/.github/actions/determine-release-modes/scripts/determine_release_modes.py>
+does, and Dependabot owns future pin bumps. Hosted Release Dry Run run
+[#469](https://github.com/leynos/comenq/actions/runs/47621003646) passed on a
+`pull_request` event at the assessed head.
+
+### Harness structure
+
+`tools/workflow-smoke` is a binary crate with a small hexagonal boundary:
+
+- `GitHubApi` (`src/github.rs`) is the port for every GitHub call.
+  `OctocrabGitHub` (`src/github/client.rs`) maps endpoints; its
+  `client/transport.rs` owns the HTTP client, request deadlines, and retry
+  policy, and `client/pages.rs` owns pagination.
+- `WorkflowSource` (`src/runners.rs`) supplies workflow YAML, with
+  `FsWorkflowSource` as the production adapter. `RevisionSource`
+  (`src/scenarios/revision.rs`) supplies the local `HEAD` and the tracked
+  workflow cleanliness check, with `GitRevision` as the production adapter.
+- `ScenarioDeps` (`src/scenarios/mod.rs`) carries the API, workflow source,
+  correlation token, dispatch time, local revision, settle interval, shutdown
+  source, and workflow-cleanliness flag. Scenarios receive these values; they
+  never construct an adapter or read the environment themselves.
+- Runner evidence is accepted only when the run's `head_sha` equals the local
+  `HEAD` and `git status --porcelain -- .github/workflows` is empty. An
+  uncommitted `runs-on` edit therefore fails the check instead of being
+  verified against YAML GitHub never ran.
+- Tests inject substitutes through the same traits: `MockGitHubApi` from
+  mockall, `wiremock` for the real adapter, and fixed `RevisionSource`,
+  `WorkflowSource`, shutdown, and clock values. Extend the `GitHubApi` port and
+  its mocks rather than calling Octocrab from a scenario.
+
+### Token permissions
+
+The harness reads `GH_TOKEN`, falling back to `GITHUB_TOKEN`. The smoke
+workflow binds `GH_TOKEN` to `secrets.GITHUB_TOKEN`, so a CI-hosted run always
+uses the workflow token; a local operator may supply either variable.
+`.github/workflows/workflow-smoke.yml` grants exactly these permissions at job
+level:
+
+| Mode         | Permission              | Purpose                                       |
+| ------------ | ----------------------- | --------------------------------------------- |
+| All modes    | Actions: read and write | Dispatch workflows and cancel owned runs      |
+| All modes    | Contents: read          | Read the dispatched workflow YAML             |
+| All modes    | Pull requests: read     | Read comments for absence and verification    |
+| Comment mode | Pull requests: write    | Post and delete the one token-bearing comment |
+
+The hosted workflow keeps one static permission set, so it grants
+`pull-requests: write` in both modes; dry-run mode only reads. A local
+fine-grained token needs Actions read and write, Contents read, and Pull
+requests read (write only for comment mode). The release dry-run caller
+declares no permission ceiling, so its effective permissions follow the
+repository's default `GITHUB_TOKEN` permissions.
+
+`GITHUB_STEP_SUMMARY` receives the same Markdown report that standard error
+carries, so a CI-hosted run keeps its evidence after the log expires.
+
+### Runner availability
+
+The harness treats a job that stays queued without a `runner_name` as runner
+unavailability. It never falls back to another label set. If a run exhausts its
+queue timeout, the harness cancels only the run it owns, reports exit code `3`,
+and leaves the original timeout and any cancellation error in its report.
+`--queue-timeout-minutes` defaults to 15 and `--run-timeout-minutes` to 60.
+`--expected-label-prefix` additionally requires at least one assigned label to
+carry a prefix; it checks the requested labels GitHub reports and does not
+prove which provider supplied the runner. The harness also refuses a queue and
+run budget pair whose sequential worst case, plus a 20-minute margin, exceeds
+the 180-minute job timeout. These budgets bound how long the harness waits on
+the API; they are not hard wall-clock guarantees, because a single GitHub
+request can outlive its own deadline.
+
+The process exits with `0` on a pass, `1` on a workflow or assertion failure,
+`2` on a configuration error or a refused opt-in, and `3` when a runner never
+became available.
 
 ## YAML lint
 
