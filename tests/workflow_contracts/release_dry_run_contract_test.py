@@ -42,14 +42,15 @@ def _on(document: dict[str, typ.Any]) -> dict[str, typ.Any]:
 
 def _uses_refs(document: dict[str, typ.Any]) -> list[str]:
     """Return every ``uses:`` value in the document's jobs."""
-    found = []
-    for job in (document.get("jobs") or {}).values():
+
+    def from_job(job: dict[str, typ.Any]) -> typ.Iterator[str]:
         if "uses" in job:
-            found.append(str(job["uses"]))
-        for step in job.get("steps") or []:
-            if "uses" in step:
-                found.append(str(step["uses"]))
-    return found
+            yield str(job["uses"])
+        yield from (
+            str(step["uses"]) for step in job.get("steps") or [] if "uses" in step
+        )
+
+    return [ref for job in (document.get("jobs") or {}).values() for ref in from_job(job)]
 
 
 def test_the_dry_run_stays_dispatchable_and_pull_request_driven() -> None:

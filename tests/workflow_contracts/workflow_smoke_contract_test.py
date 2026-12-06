@@ -10,6 +10,7 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
+import itertools
 import pathlib
 import re
 import typing as typ
@@ -48,13 +49,15 @@ def _strings(value: typ.Any) -> typ.Iterator[str]:
     """Yield every string nested inside a YAML value."""
     if isinstance(value, str):
         yield value
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            yield from _strings(key)
-            yield from _strings(item)
+        return
+    if isinstance(value, dict):
+        children = itertools.chain.from_iterable(value.items())
     elif isinstance(value, list):
-        for item in value:
-            yield from _strings(item)
+        children = iter(value)
+    else:
+        return
+    for child in children:
+        yield from _strings(child)
 
 
 def test_the_workflow_is_manual_only() -> None:

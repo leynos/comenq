@@ -15,7 +15,7 @@ use wiremock::{
     matchers::{body_json, header, method, path, query_param},
 };
 
-use crate::github::{DispatchOutcome, GitHubApi, GitHubError};
+use crate::github::{DispatchOutcome, GitHubApi, GitHubError, RunFilter};
 
 use super::OctocrabGitHub;
 
@@ -158,9 +158,11 @@ async fn list_runs_sends_the_correlation_filters() {
 
     let runs = adapter(&server)
         .list_runs(
-            "release-dry-run.yml",
-            "workflow_dispatch",
-            "main",
+            &RunFilter {
+                workflow: "release-dry-run.yml".to_owned(),
+                event: "workflow_dispatch".to_owned(),
+                branch: "main".to_owned(),
+            },
             timestamp(),
         )
         .await

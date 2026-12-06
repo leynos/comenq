@@ -38,16 +38,13 @@ const EXPECTED_BUILDS: usize = 4;
 pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome {
     let token = format!("workflow-smoke-{}", Uuid::new_v4());
     let inputs = json!({"correlation_id": token});
-    let mut owned = match run::dispatch(
-        api,
-        WORKFLOW,
-        &config.git_ref,
-        &token,
-        inputs,
-        poll_budget(config),
-    )
-    .await
-    {
+    let spec = run::DispatchSpec {
+        workflow: WORKFLOW,
+        git_ref: &config.git_ref,
+        token: &token,
+        budget: poll_budget(config),
+    };
+    let mut owned = match run::dispatch(api, spec, inputs).await {
         Ok(owned) => owned,
         Err(error) => {
             return support::failure_without_run(SCENARIO, &token, error.to_string());
@@ -74,9 +71,10 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
             interrupted: owned.is_interrupted(),
         };
     }
-    if let Err(detail) =
-        verify_completed_run(config, api, owned.run_id(), &observation, &mut report).await
-    {
+    if let Err(detail) = validate_run(config, &observation, &mut report) {
+        return support::fail(report, detail);
+    }
+    if let Err(detail) = check_artifacts(api, owned.run_id(), &mut report).await {
         return support::fail(report, detail);
     }
     ScenarioOutcome {
@@ -86,10 +84,8 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
     }
 }
 
-async fn verify_completed_run(
+fn validate_run(
     config: &Config,
-    api: &dyn GitHubApi,
-    run_id: u64,
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
@@ -97,8 +93,7 @@ async fn verify_completed_run(
         return Err(format!("the run concluded {}", observation.conclusion()));
     }
     verify_runners(config, observation, report)?;
-    check_structure(&observation.jobs)?;
-    check_artifacts(api, run_id, report).await
+    check_structure(&observation.jobs)
 }
 
 async fn check_artifacts(

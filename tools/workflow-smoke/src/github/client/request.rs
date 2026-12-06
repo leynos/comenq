@@ -25,9 +25,10 @@ impl Method {
     }
 }
 
-/// A raw response kept alongside its status.
+/// A raw response kept alongside its status and headers.
 pub(super) struct RawResponse {
     pub(super) status: u16,
+    pub(super) headers: http::HeaderMap,
     pub(super) body: String,
 }
 

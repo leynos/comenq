@@ -18,7 +18,8 @@ use request::{
 };
 
 use super::{
-    Artifact, DispatchOutcome, GitHubApi, GitHubError, IssueComment, Job, PullRequest, WorkflowRun,
+    Artifact, DispatchOutcome, GitHubApi, GitHubError, IssueComment, Job, PullRequest, RunFilter,
+    WorkflowRun,
 };
 
 /// The API version every request asks for.
@@ -109,52 +110,8 @@ impl OctocrabGitHub {
     ) -> Result<RawResponse, GitHubError> {
         let mut attempt = 0u32;
         loop {
-            let response = tokio::time::timeout(self.request_timeout, async {
-                match method {
-                    Method::Get => self.client._get(path.to_owned()).await,
-                    Method::Post => self.client._post(path.to_owned(), body).await,
-                    Method::Delete => {
-                        self.client
-                            ._delete(path.to_owned(), None::<&serde_json::Value>)
-                            .await
-                    }
-                }
-            })
-            .await
-            .map_err(|_| GitHubError::Timeout {
-                path: path.to_owned(),
-            })?
-            .map_err(|error| GitHubError::Transport(error.to_string()))?;
-            let status = response.status().as_u16();
-            let retry_after = retry_after_delay(response.headers());
-            let reset_header = response
-                .headers()
-                .get("x-ratelimit-reset")
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned);
-            let remaining = response
-                .headers()
-                .get("x-ratelimit-remaining")
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned);
-            let response_body =
-                tokio::time::timeout(self.request_timeout, self.client.body_to_string(response))
-                    .await
-                    .map_err(|_| GitHubError::Timeout {
-                        path: path.to_owned(),
-                    })?
-                    .map_err(|error| GitHubError::Transport(error.to_string()))?;
-            if is_rate_limited(status, retry_after, remaining.as_deref(), &response_body) {
-                let reset_wait = if remaining.as_deref() == Some("0") {
-                    reset_header
-                        .as_deref()
-                        .and_then(|value| parse_reset_delay(value, Utc::now()))
-                } else {
-                    None
-                };
-                let wait = retry_after
-                    .or(reset_wait)
-                    .unwrap_or(self.secondary_limit_wait);
+            let response = self.exchange(method, path, body).await?;
+            if let Some(wait) = self.retry_wait(&response) {
                 if wait > self.max_retry_wait {
                     return Err(GitHubError::RetryAfterTooLong {
                         wait_seconds: wait.as_secs(),
@@ -169,19 +126,87 @@ impl OctocrabGitHub {
                 attempt += 1;
                 continue;
             }
-            if !(200..300).contains(&status) {
+            if !(200..300).contains(&response.status) {
                 return Err(GitHubError::Http {
                     method: method.name(),
                     path: path.to_owned(),
-                    status,
-                    body: response_body,
+                    status: response.status,
+                    body: response.body,
                 });
             }
-            return Ok(RawResponse {
-                status,
-                body: response_body,
-            });
+            return Ok(response);
         }
+    }
+
+    /// Perform one request and read its body, each under the request deadline.
+    async fn exchange(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<RawResponse, GitHubError> {
+        let response = tokio::time::timeout(self.request_timeout, async {
+            match method {
+                Method::Get => self.client._get(path.to_owned()).await,
+                Method::Post => self.client._post(path.to_owned(), body).await,
+                Method::Delete => {
+                    self.client
+                        ._delete(path.to_owned(), None::<&serde_json::Value>)
+                        .await
+                }
+            }
+        })
+        .await
+        .map_err(|_| GitHubError::Timeout {
+            path: path.to_owned(),
+        })?
+        .map_err(|error| GitHubError::Transport(error.to_string()))?;
+        let headers = response.headers().clone();
+        let status = response.status().as_u16();
+        let body_text =
+            tokio::time::timeout(self.request_timeout, self.client.body_to_string(response))
+                .await
+                .map_err(|_| GitHubError::Timeout {
+                    path: path.to_owned(),
+                })?
+                .map_err(|error| GitHubError::Transport(error.to_string()))?;
+        Ok(RawResponse {
+            status,
+            headers,
+            body: body_text,
+        })
+    }
+
+    /// Return the wait a rate-limited response asks for, if it is one.
+    fn retry_wait(&self, response: &RawResponse) -> Option<Duration> {
+        let retry_after = retry_after_delay(&response.headers);
+        let remaining = response
+            .headers
+            .get("x-ratelimit-remaining")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        if !is_rate_limited(
+            response.status,
+            retry_after,
+            remaining.as_deref(),
+            &response.body,
+        ) {
+            return None;
+        }
+        let reset_wait = if remaining.as_deref() == Some("0") {
+            response
+                .headers
+                .get("x-ratelimit-reset")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| parse_reset_delay(value, Utc::now()))
+        } else {
+            None
+        };
+        Some(
+            retry_after
+                .or(reset_wait)
+                .unwrap_or(self.secondary_limit_wait),
+        )
     }
 }
 
@@ -222,9 +247,7 @@ impl GitHubApi for OctocrabGitHub {
 
     async fn list_runs(
         &self,
-        workflow: &str,
-        event: &str,
-        branch: &str,
+        filter: &RunFilter,
         created_at: DateTime<Utc>,
     ) -> Result<Vec<WorkflowRun>, GitHubError> {
         let created = format!(
@@ -235,9 +258,9 @@ impl GitHubApi for OctocrabGitHub {
             "/repos/{}/{}/actions/workflows/{}/runs?event={}&branch={}&created={}&per_page={PAGE_SIZE}",
             self.owner,
             self.repo,
-            encode(workflow),
-            encode(event),
-            encode(branch),
+            encode(&filter.workflow),
+            encode(&filter.event),
+            encode(&filter.branch),
             encode(&created)
         );
         let response: RunList = self.get_json(&path).await?;

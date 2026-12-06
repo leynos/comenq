@@ -136,6 +136,17 @@ pub(crate) struct CommentUser {
     pub(crate) login: String,
 }
 
+/// The filters for a workflow-run listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunFilter {
+    /// The workflow file name or identifier.
+    pub(crate) workflow: String,
+    /// The event that created the run.
+    pub(crate) event: String,
+    /// The branch the run targets.
+    pub(crate) branch: String,
+}
+
 /// The GitHub operations the scenarios use.
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
@@ -149,13 +160,10 @@ pub(crate) trait GitHubApi: Send + Sync {
     ) -> Result<DispatchOutcome, GitHubError>;
     /// Read one run.
     async fn get_run(&self, run_id: u64) -> Result<WorkflowRun, GitHubError>;
-    /// List runs of `workflow` for `event` on `branch`, created at or after
-    /// `created_at`.
+    /// List runs matching `filter`, created at or after `created_at`.
     async fn list_runs(
         &self,
-        workflow: &str,
-        event: &str,
-        branch: &str,
+        filter: &RunFilter,
         created_at: DateTime<Utc>,
     ) -> Result<Vec<WorkflowRun>, GitHubError>;
     /// List the jobs of a run.

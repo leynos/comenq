@@ -75,7 +75,8 @@ impl DeclaredWorkflow {
                 }
                 continue;
             }
-            let labels = parse_runs_on(job.get("runs-on"), &full_name)?;
+            let labels =
+                parse_runs_on(job.get("runs-on")).map_err(|error| error.into_runner(&full_name))?;
             self.jobs.push(DeclaredJob {
                 name: full_name,
                 labels,
@@ -93,46 +94,54 @@ fn qualify(prefix: &str, name: &str) -> String {
     }
 }
 
-fn parse_runs_on(value: Option<&Value>, job: &str) -> Result<BTreeSet<String>, RunnerError> {
-    let value = value.ok_or_else(|| RunnerError::MissingRunsOn {
-        job: job.to_owned(),
-    })?;
+enum LabelError {
+    Missing,
+    Unsupported(String),
+    Empty,
+}
+
+impl LabelError {
+    fn into_runner(self, job: &str) -> RunnerError {
+        match self {
+            Self::Missing => RunnerError::MissingRunsOn {
+                job: job.to_owned(),
+            },
+            Self::Unsupported(value) => RunnerError::UnsupportedRunsOn {
+                job: job.to_owned(),
+                value,
+            },
+            Self::Empty => RunnerError::EmptyRunsOn {
+                job: job.to_owned(),
+            },
+        }
+    }
+}
+
+fn parse_runs_on(value: Option<&Value>) -> Result<BTreeSet<String>, LabelError> {
+    let value = value.ok_or(LabelError::Missing)?;
     let labels: BTreeSet<String> = match value {
-        Value::String(label) => one_label(label, job)?,
+        Value::String(label) => one_label(label)?,
         Value::Sequence(items) => {
             let mut labels = BTreeSet::new();
             for item in items {
                 let label = item
                     .as_str()
-                    .ok_or_else(|| RunnerError::UnsupportedRunsOn {
-                        job: job.to_owned(),
-                        value: format!("{item:?}"),
-                    })?;
-                labels.extend(one_label(label, job)?);
+                    .ok_or_else(|| LabelError::Unsupported(format!("{item:?}")))?;
+                labels.extend(one_label(label)?);
             }
             labels
         }
-        other => {
-            return Err(RunnerError::UnsupportedRunsOn {
-                job: job.to_owned(),
-                value: format!("{other:?}"),
-            });
-        }
+        other => return Err(LabelError::Unsupported(format!("{other:?}"))),
     };
     if labels.is_empty() {
-        return Err(RunnerError::EmptyRunsOn {
-            job: job.to_owned(),
-        });
+        return Err(LabelError::Empty);
     }
     Ok(labels)
 }
 
-fn one_label(label: &str, job: &str) -> Result<BTreeSet<String>, RunnerError> {
+fn one_label(label: &str) -> Result<BTreeSet<String>, LabelError> {
     if label.contains("${{") {
-        return Err(RunnerError::UnsupportedRunsOn {
-            job: job.to_owned(),
-            value: label.to_owned(),
-        });
+        return Err(LabelError::Unsupported(label.to_owned()));
     }
     Ok(BTreeSet::from([label.to_owned()]))
 }
@@ -199,7 +208,14 @@ pub(crate) fn verify(
             .ok_or_else(|| RunnerError::MissingRunnerName {
                 job: job.name.clone(),
             })?;
-        check_prefix(&job.name, &labels, prefix)?;
+        let offending = offending_labels(&labels, prefix);
+        if !offending.is_empty() {
+            return Err(RunnerError::LabelPrefix {
+                job: job.name.clone(),
+                prefix: prefix.unwrap_or_default().to_owned(),
+                offending,
+            });
+        }
         verification.records.push(RunnerRecord {
             name: job.name.clone(),
             runner_name,
@@ -243,28 +259,15 @@ fn template_prefix(name: &str) -> Option<&str> {
         .filter(|prefix| !prefix.is_empty())
 }
 
-fn check_prefix(
-    job: &str,
-    labels: &BTreeSet<String>,
-    prefix: Option<&str>,
-) -> Result<(), RunnerError> {
+fn offending_labels(labels: &BTreeSet<String>, prefix: Option<&str>) -> Vec<String> {
     let Some(prefix) = prefix else {
-        return Ok(());
+        return Vec::new();
     };
-    let offending: Vec<String> = labels
+    labels
         .iter()
         .filter(|label| !label.starts_with(prefix))
         .cloned()
-        .collect();
-    if offending.is_empty() {
-        Ok(())
-    } else {
-        Err(RunnerError::LabelPrefix {
-            job: job.to_owned(),
-            prefix: prefix.to_owned(),
-            offending,
-        })
-    }
+        .collect()
 }
 
 fn render_sets(sets: &[std::collections::BTreeSet<String>]) -> Vec<String> {

@@ -16,10 +16,11 @@ use std::{
 use mockall::predicate::{always, eq};
 use serde_json::json;
 
-use crate::github::{DispatchOutcome, GitHubError, Job, MockGitHubApi, WorkflowRun};
+use crate::github::{DispatchOutcome, GitHubError, Job, MockGitHubApi, RunFilter, WorkflowRun};
 
 use super::{
-    Cleanup, OwnedRun, PollBudget, PollOutcome, RunError, cancel_run, dispatch, poll_loop,
+    Cleanup, DispatchSpec, OwnedRun, PollBudget, PollOutcome, RunError, cancel_run, dispatch,
+    poll_loop,
 };
 
 fn run(status: &str, conclusion: Option<&str>, title: &str) -> WorkflowRun {
@@ -65,11 +66,13 @@ async fn returned_run_details_are_verified_by_title() {
 
     let owned = dispatch(
         &api,
-        "release-dry-run.yml",
-        "main",
-        "smoke-token",
+        DispatchSpec {
+            workflow: "release-dry-run.yml",
+            git_ref: "main",
+            token: "smoke-token",
+            budget: budget(20, 60),
+        },
         json!({}),
-        budget(20, 60),
     )
     .await
     .expect("the run is correlated");
@@ -102,11 +105,13 @@ async fn a_verification_failure_cancels_the_returned_run() {
 
     let error = dispatch(
         &api,
-        "release-dry-run.yml",
-        "main",
-        "smoke-token",
+        DispatchSpec {
+            workflow: "release-dry-run.yml",
+            git_ref: "main",
+            token: "smoke-token",
+            budget: budget(20, 60),
+        },
         json!({}),
-        budget(20, 60),
     )
     .await
     .err()
@@ -141,11 +146,13 @@ async fn a_mismatched_title_cancels_the_returned_run() {
 
     let error = dispatch(
         &api,
-        "release-dry-run.yml",
-        "main",
-        "smoke-token",
+        DispatchSpec {
+            workflow: "release-dry-run.yml",
+            git_ref: "main",
+            token: "smoke-token",
+            budget: budget(20, 60),
+        },
         json!({}),
-        budget(20, 60),
     )
     .await
     .err()
@@ -161,12 +168,14 @@ async fn a_204_dispatch_locates_the_single_matching_run() {
         .returning(|_, _, _| Ok(DispatchOutcome::Accepted));
     api.expect_list_runs()
         .with(
-            eq("release-dry-run.yml"),
-            eq("workflow_dispatch"),
-            eq("main"),
+            eq(RunFilter {
+                workflow: "release-dry-run.yml".to_owned(),
+                event: "workflow_dispatch".to_owned(),
+                branch: "main".to_owned(),
+            }),
             always(),
         )
-        .returning(|_, _, _, _| {
+        .returning(|_, _| {
             Ok(vec![
                 run("completed", Some("success"), "unrelated"),
                 run(
@@ -179,11 +188,13 @@ async fn a_204_dispatch_locates_the_single_matching_run() {
 
     let owned = dispatch(
         &api,
-        "release-dry-run.yml",
-        "main",
-        "smoke-token",
+        DispatchSpec {
+            workflow: "release-dry-run.yml",
+            git_ref: "main",
+            token: "smoke-token",
+            budget: budget(20, 60),
+        },
         json!({}),
-        budget(20, 60),
     )
     .await
     .expect("the matching run is found");
@@ -197,15 +208,17 @@ async fn a_204_dispatch_without_a_match_is_rejected() {
     api.expect_dispatch_workflow()
         .returning(|_, _, _| Ok(DispatchOutcome::Accepted));
     api.expect_list_runs()
-        .returning(|_, _, _, _| Ok(vec![run("queued", None, "unrelated")]));
+        .returning(|_, _| Ok(vec![run("queued", None, "unrelated")]));
 
     let error = dispatch(
         &api,
-        "release-dry-run.yml",
-        "main",
-        "smoke-token",
+        DispatchSpec {
+            workflow: "release-dry-run.yml",
+            git_ref: "main",
+            token: "smoke-token",
+            budget: budget(20, 60),
+        },
         json!({}),
-        budget(20, 60),
     )
     .await
     .err()
@@ -221,7 +234,7 @@ async fn a_204_dispatch_waits_for_the_run_to_appear() {
         .returning(|_, _, _| Ok(DispatchOutcome::Accepted));
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&calls);
-    api.expect_list_runs().returning(move |_, _, _, _| {
+    api.expect_list_runs().returning(move |_, _| {
         if counter.fetch_add(1, Ordering::SeqCst) == 0 {
             Ok(Vec::new())
         } else {
@@ -231,11 +244,13 @@ async fn a_204_dispatch_waits_for_the_run_to_appear() {
 
     let owned = dispatch(
         &api,
-        "release-dry-run.yml",
-        "main",
-        "smoke-token",
+        DispatchSpec {
+            workflow: "release-dry-run.yml",
+            git_ref: "main",
+            token: "smoke-token",
+            budget: budget(20, 60),
+        },
         json!({}),
-        budget(20, 60),
     )
     .await
     .expect("the run appears after one retry");
@@ -249,7 +264,7 @@ async fn a_204_dispatch_with_two_matches_is_rejected() {
     let mut api = MockGitHubApi::new();
     api.expect_dispatch_workflow()
         .returning(|_, _, _| Ok(DispatchOutcome::Accepted));
-    api.expect_list_runs().returning(|_, _, _, _| {
+    api.expect_list_runs().returning(|_, _| {
         Ok(vec![
             run("queued", None, "Release Dry Run [smoke-token]"),
             run("queued", None, "Release Dry Run [smoke-token]"),
@@ -259,11 +274,13 @@ async fn a_204_dispatch_with_two_matches_is_rejected() {
 
     let error = dispatch(
         &api,
-        "release-dry-run.yml",
-        "main",
-        "smoke-token",
+        DispatchSpec {
+            workflow: "release-dry-run.yml",
+            git_ref: "main",
+            token: "smoke-token",
+            budget: budget(20, 60),
+        },
         json!({}),
-        budget(20, 60),
     )
     .await
     .err()
@@ -506,27 +523,38 @@ async fn a_timeout_cancels_only_the_owned_run() {
     assert_eq!(cleanup, Some(Cleanup::Cancelled));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn interruption_survives_a_failed_final_observation() {
     let calls = Arc::new(AtomicUsize::new(0));
+    let cancelled = Arc::new(AtomicBool::new(false));
     let mut api = MockGitHubApi::new();
-    api.expect_cancel_run().returning(|_| Ok(()));
+    let flag = Arc::clone(&cancelled);
+    api.expect_cancel_run().returning(move |_| {
+        flag.store(true, Ordering::SeqCst);
+        Ok(())
+    });
     let counter = Arc::clone(&calls);
+    let flag = Arc::clone(&cancelled);
     api.expect_get_run().returning(move |_| {
-        let call = counter.fetch_add(1, Ordering::SeqCst);
-        match call {
-            0 => Ok(run("queued", None, "unrelated")),
-            1 => Err(GitHubError::Transport(
+        if flag.load(Ordering::SeqCst) {
+            return Ok(run("completed", Some("cancelled"), "unrelated"));
+        }
+        if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+            Ok(run("queued", None, "unrelated"))
+        } else {
+            Err(GitHubError::Transport(
                 "final observation failed".to_owned(),
-            )),
-            _ => Ok(run("completed", Some("cancelled"), "unrelated")),
+            ))
         }
     });
     api.expect_list_jobs().returning(|_| Ok(vec![queued_job()]));
     let mut owned = OwnedRun::new(&api, 7, None, budget(20, 60));
 
     let outcome = owned
-        .poll_with(async { Ok(()) })
+        .poll_with(async {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            Ok(())
+        })
         .await
         .expect("an interruption is not an API error");
 

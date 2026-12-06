@@ -50,45 +50,16 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
     if !dry_run && let Err(detail) = check_comment_precondition(api, pr_number).await {
         return support::failure_without_run(SCENARIO, &token, detail);
     }
-    let dispatched_at = Utc::now();
-    let inputs = json!({
-        "pr_number": pr_number.to_string(),
-        "delay_minutes": config.delay_minutes.to_string(),
-        "message": format!("{MESSAGE_PREFIX} {token}"),
-        "dry_run": dry_run.to_string(),
-        "correlation_id": token,
-    });
-    let mut owned = match run::dispatch(
-        api,
-        WORKFLOW,
-        &config.git_ref,
-        &token,
-        inputs,
-        poll_budget(config),
-    )
-    .await
-    {
-        Ok(owned) => owned,
-        Err(error) => {
-            return support::failure_without_run(SCENARIO, &token, error.to_string());
-        }
-    };
     let check = CommentCheck {
         api,
         pr_number,
         token: &token,
-        dispatched_at,
+        dispatched_at: Utc::now(),
         dry_run,
     };
-    let outcome = match owned.poll().await {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            owned.cancel().await;
-            let mut failure =
-                support::failure_with_owned(SCENARIO, &token, &owned, error.to_string());
-            cleanup_after_cancel(&check, &owned, &mut failure.report).await;
-            return failure;
-        }
+    let (owned, outcome) = match dispatch_and_poll(config, &check).await {
+        Ok(result) => result,
+        Err(failure) => return *failure,
     };
     let observation = outcome.observation().clone();
     let mut report = support::report_for(SCENARIO, &token, &owned, &observation);
@@ -113,6 +84,46 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
         status: ExitStatus::Pass,
         interrupted: false,
     }
+}
+
+async fn dispatch_and_poll<'a>(
+    config: &Config,
+    check: &CommentCheck<'a>,
+) -> Result<(run::OwnedRun<'a>, PollOutcome), Box<ScenarioOutcome>> {
+    let inputs = json!({
+        "pr_number": check.pr_number.to_string(),
+        "delay_minutes": config.delay_minutes.to_string(),
+        "message": format!("{MESSAGE_PREFIX} {}", check.token),
+        "dry_run": check.dry_run.to_string(),
+        "correlation_id": check.token,
+    });
+    let spec = run::DispatchSpec {
+        workflow: WORKFLOW,
+        git_ref: &config.git_ref,
+        token: check.token,
+        budget: poll_budget(config),
+    };
+    let mut owned = match run::dispatch(check.api, spec, inputs).await {
+        Ok(owned) => owned,
+        Err(error) => {
+            return Err(Box::new(support::failure_without_run(
+                SCENARIO,
+                check.token,
+                error.to_string(),
+            )));
+        }
+    };
+    let outcome = match owned.poll().await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            owned.cancel().await;
+            let mut failure =
+                support::failure_with_owned(SCENARIO, check.token, &owned, error.to_string());
+            cleanup_after_cancel(check, &owned, &mut failure.report).await;
+            return Err(Box::new(failure));
+        }
+    };
+    Ok((owned, outcome))
 }
 
 /// The inputs comment-mode verification needs after the run completes.
