@@ -1,7 +1,9 @@
 //! Configuration loading for the Comenqd daemon.
 //!
 //! The configuration is stored in `/etc/comenqd/config.toml`. Values may be
-//! overridden by environment variables using the `COMENQD_` prefix.
+//! overridden by environment variables using the `COMENQD_` prefix. Under the
+//! `test-support` feature, `CONFIG_KEYS` exposes the accepted top-level keys
+//! to the documentation-example tests.
 
 use clap::Parser;
 use mockable::{DefaultEnv, Env};
@@ -23,6 +25,10 @@ pub use tokens::NamedToken;
 #[cfg(any(test, feature = "test-support"))]
 use env_layer::EnvVarsFromEnv;
 use env_layer::{EnvVars, SystemEnvVars, env_overrides, socket_path_defaults};
+
+/// Top-level configuration keys accepted by [`Config`].
+#[cfg(feature = "test-support")]
+pub const CONFIG_KEYS: [&str; 9] = env_layer::ENV_OVERRIDE_FIELDS;
 
 #[cfg(test)]
 use single_token::MAX_GITHUB_TOKEN_FILE_BYTES;

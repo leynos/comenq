@@ -1,6 +1,7 @@
 //! Test support utilities.
 
 pub mod daemon;
+pub mod doc_examples;
 pub mod env;
 pub mod fixture_fs;
 pub mod logging;

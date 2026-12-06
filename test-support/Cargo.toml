@@ -16,6 +16,7 @@ mockable = { workspace = true, features = ["mock"] }
 
 [dev-dependencies]
 rstest = { workspace = true }
+proptest = { workspace = true }
 
 [lints]
 workspace = true

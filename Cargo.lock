@@ -411,6 +411,7 @@ dependencies = [
  "clap",
  "comenq-lib",
  "comenq-transport",
+ "comenqd",
  "mockable",
  "rstest",
  "serde",
@@ -419,6 +420,7 @@ dependencies = [
  "test-support",
  "thiserror 1.0.69",
  "tokio",
+ "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
 ]
@@ -3067,6 +3069,7 @@ dependencies = [
  "cap-std",
  "mockable",
  "octocrab",
+ "proptest",
  "rstest",
  "serde",
  "serde_yaml",
