@@ -28,8 +28,9 @@ offer.
 - `release-dry-run.yml` is dispatchable with a `correlation_id`, calls the
   local `release.yml` with `dry-run: true` and `publish: false`, and asserts
   the three reusable-workflow outputs in an `assert-dry-run-policy` job.
-  `release.yml` vetoes publishing and artefact upload on `dry_run` itself, so
-  the protection does not depend on the caller.
+  `release.yml` vetoes publishing and artefact upload on both the caller's
+  `dry-run` input and `dry_run` itself, so the protection does not depend on
+  the metadata action alone.
 - `tools/workflow-smoke` is an opt-in Rust binary. It refuses to run without
   `COMENQ_SMOKE_LIVE=1` and an explicit `--repo`, correlates the run it owns,
   polls with separate queue and whole-run budgets, verifies runners against the
