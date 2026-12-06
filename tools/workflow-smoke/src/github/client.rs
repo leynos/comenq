@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
 use http::header::HeaderName;
 use octocrab::Octocrab;
+use octocrab::service::middleware::retry::RetryConfig;
 
 use comenq::RepoSlug;
 
@@ -13,7 +14,7 @@ mod request;
 
 use request::{
     ArtifactList, DispatchDetails, JobList, Method, PullRequestResponse, RawResponse, RunList,
-    encode, is_rate_limited, parse_json, retry_after_delay,
+    encode, is_rate_limited, parse_json, rate_limit_reset_delay, retry_after_delay,
 };
 
 use super::{
@@ -24,6 +25,12 @@ use super::{
 const API_VERSION: &str = "2022-11-28";
 /// The maximum number of rate-limit retries.
 const MAX_ATTEMPTS: u32 = 3;
+/// The longest retry the harness will wait before giving up.
+const MAX_RETRY_WAIT: Duration = Duration::from_secs(60);
+/// GitHub's minimum wait for a secondary rate limit with no reset header.
+const SECONDARY_LIMIT_WAIT: Duration = Duration::from_secs(60);
+/// The deadline for one HTTP request, including its response body.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// The page size used for every list request.
 const PAGE_SIZE: usize = 100;
 /// The largest number of comment pages a single read follows.
@@ -34,7 +41,9 @@ pub(crate) struct OctocrabGitHub {
     client: Octocrab,
     owner: String,
     repo: String,
-    backoff: Duration,
+    request_timeout: Duration,
+    max_retry_wait: Duration,
+    secondary_limit_wait: Duration,
 }
 
 impl OctocrabGitHub {
@@ -44,12 +53,14 @@ impl OctocrabGitHub {
     ///
     /// Returns a transport error when the HTTP client cannot be built.
     pub(crate) fn new(token: &str, repo: &RepoSlug) -> Result<Self, GitHubError> {
-        let client = Octocrab::builder()
+        let mut builder = Octocrab::builder()
             .personal_token(token.to_owned())
             .add_header(
                 HeaderName::from_static("x-github-api-version"),
                 API_VERSION.to_owned(),
-            )
+            );
+        builder.add_retry_config(RetryConfig::None);
+        let client = builder
             .build()
             .map_err(|error| GitHubError::Transport(error.to_string()))?;
         Ok(Self::with_client(client, repo))
@@ -60,24 +71,29 @@ impl OctocrabGitHub {
             client,
             owner: repo.owner().to_owned(),
             repo: repo.repo().to_owned(),
-            backoff: Duration::from_secs(2),
+            request_timeout: REQUEST_TIMEOUT,
+            max_retry_wait: MAX_RETRY_WAIT,
+            secondary_limit_wait: SECONDARY_LIMIT_WAIT,
         }
     }
 
     #[cfg(test)]
     #[expect(clippy::expect_used, reason = "wiremock URIs are always valid")]
     pub(super) fn for_server(token: &str, repo: &RepoSlug, server: &wiremock::MockServer) -> Self {
-        let client = Octocrab::builder()
+        let mut builder = Octocrab::builder()
             .personal_token(token.to_owned())
             .add_header(
                 HeaderName::from_static("x-github-api-version"),
                 API_VERSION.to_owned(),
             )
             .base_uri(server.uri())
-            .expect("mock server URI is valid")
-            .build()
-            .expect("the mock client builds");
-        Self::with_client(client, repo)
+            .expect("mock server URI is valid");
+        builder.add_retry_config(RetryConfig::None);
+        let client = builder.build().expect("the mock client builds");
+        let mut adapter = Self::with_client(client, repo);
+        adapter.request_timeout = Duration::from_secs(1);
+        adapter.secondary_limit_wait = Duration::ZERO;
+        adapter
     }
 
     async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, GitHubError> {
@@ -93,37 +109,52 @@ impl OctocrabGitHub {
     ) -> Result<RawResponse, GitHubError> {
         let mut attempt = 0u32;
         loop {
-            let response = match method {
-                Method::Get => self.client._get(path.to_owned()).await,
-                Method::Post => self.client._post(path.to_owned(), body).await,
-                Method::Delete => {
-                    self.client
-                        ._delete(path.to_owned(), None::<&serde_json::Value>)
-                        .await
+            let response = tokio::time::timeout(self.request_timeout, async {
+                match method {
+                    Method::Get => self.client._get(path.to_owned()).await,
+                    Method::Post => self.client._post(path.to_owned(), body).await,
+                    Method::Delete => {
+                        self.client
+                            ._delete(path.to_owned(), None::<&serde_json::Value>)
+                            .await
+                    }
                 }
-            }
+            })
+            .await
+            .map_err(|_| GitHubError::Timeout {
+                path: path.to_owned(),
+            })?
             .map_err(|error| GitHubError::Transport(error.to_string()))?;
             let status = response.status().as_u16();
             let retry_after = retry_after_delay(response.headers());
+            let reset_wait = rate_limit_reset_delay(response.headers(), Utc::now());
             let remaining = response
                 .headers()
                 .get("x-ratelimit-remaining")
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
-            let response_body = self
-                .client
-                .body_to_string(response)
-                .await
-                .map_err(|error| GitHubError::Transport(error.to_string()))?;
+            let response_body =
+                tokio::time::timeout(self.request_timeout, self.client.body_to_string(response))
+                    .await
+                    .map_err(|_| GitHubError::Timeout {
+                        path: path.to_owned(),
+                    })?
+                    .map_err(|error| GitHubError::Transport(error.to_string()))?;
             if is_rate_limited(status, retry_after, remaining.as_deref(), &response_body) {
+                let wait = retry_after
+                    .or(reset_wait)
+                    .unwrap_or(self.secondary_limit_wait);
+                if wait > self.max_retry_wait {
+                    return Err(GitHubError::RetryAfterTooLong {
+                        wait_seconds: wait.as_secs(),
+                    });
+                }
                 if attempt + 1 >= MAX_ATTEMPTS {
                     return Err(GitHubError::RateLimited {
                         attempts: MAX_ATTEMPTS,
                     });
                 }
-                let delay =
-                    retry_after.unwrap_or_else(|| self.backoff.saturating_mul(2u32.pow(attempt)));
-                tokio::time::sleep(delay).await;
+                tokio::time::sleep(wait).await;
                 attempt += 1;
                 continue;
             }

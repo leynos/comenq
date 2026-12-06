@@ -22,6 +22,8 @@ pub(crate) struct ScenarioOutcome {
     pub(crate) report: ScenarioReport,
     /// The status the scenario contributes.
     pub(crate) status: ExitStatus,
+    /// Whether an operator interrupted the scenario.
+    pub(crate) interrupted: bool,
 }
 
 /// Run every selected scenario and return the merged status.
@@ -39,6 +41,9 @@ pub(crate) async fn run(config: &Config) -> ExitStatus {
         let outcome = delayed_comment::run(config, &api).await;
         outcome.report.emit(summary_path.as_deref());
         status = status.merge(outcome.status);
+        if outcome.interrupted {
+            return status;
+        }
     }
     if config.runs_release_dry_run() {
         let outcome = release_dry_run::run(config, &api).await;

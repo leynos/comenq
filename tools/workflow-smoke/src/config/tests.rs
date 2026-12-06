@@ -125,6 +125,29 @@ fn rejects_a_missing_workflow_directory() {
 }
 
 #[test]
+fn rejects_budgets_above_the_host_job_timeout() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut raw = cli(&dir);
+    raw.queue_timeout_minutes = 100;
+    raw.run_timeout_minutes = 100;
+    let error = Config::from_cli(raw, true, Some("token".to_owned()))
+        .err()
+        .expect("the combined budget is too long");
+    assert!(matches!(error, ConfigError::BudgetTooLong { .. }));
+}
+
+#[test]
+fn a_single_scenario_may_use_more_of_the_budget() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut raw = cli(&dir);
+    raw.scenario = ScenarioSelection::DelayedComment;
+    raw.queue_timeout_minutes = 60;
+    raw.run_timeout_minutes = 100;
+    Config::from_cli(raw, true, Some("token".to_owned()))
+        .expect("one scenario fits the host job timeout");
+}
+
+#[test]
 fn accepts_a_valid_configuration() {
     let dir = tempfile::tempdir().expect("tempdir");
     let config = Config::from_cli(cli(&dir), true, Some("token".to_owned()))

@@ -547,11 +547,14 @@ The harness uses the workflow's `GITHUB_TOKEN`; it never reads a personal token.
 `.github/workflows/workflow-smoke.yml` grants exactly these permissions at job
 level:
 
-| Mode         | Permission                    | Purpose                           |
-| ------------ | ----------------------------- | --------------------------------- |
-| Default      | Actions: read and write       | Dispatch workflows and cancel     |
-| Default      | Contents: read                | Read the dispatched workflow YAML |
-| Comment mode | Pull requests: read and write | Check the label, post, and delete |
+| Mode      | Permission                    | Purpose                             |
+| --------- | ----------------------------- | ----------------------------------- |
+| All modes | Actions: read and write       | Dispatch workflows and cancel       |
+| All modes | Contents: read                | Read the dispatched workflow YAML   |
+| All modes | Pull requests: read and write | Comment mode checks, posts, deletes |
+
+The pull-request grant is present in both modes because the workflow keeps one
+static permission set; dry-run mode never uses it.
 
 `GITHUB_STEP_SUMMARY` receives the same Markdown report that standard error
 carries, so a CI-hosted run keeps its evidence after the log expires.
@@ -564,7 +567,10 @@ queue timeout, the harness cancels only the run it owns, reports exit code `3`,
 and leaves the original timeout and any cancellation error in its report.
 `--queue-timeout-minutes` defaults to 15 and `--run-timeout-minutes` to 60;
 `--expected-label-prefix` additionally requires every assigned label to carry a
-prefix, which is how a Namespace runner profile is pinned.
+prefix, which is how a Namespace runner profile is pinned. The harness also
+refuses a queue and run budget pair whose sequential worst case, plus a
+20-minute margin, exceeds the 180-minute job timeout, so GitHub cannot cancel
+the job while a run is still owned.
 
 The process exits with `0` on a pass, `1` on a workflow or assertion failure,
 `2` on a configuration error or a refused opt-in, and `3` when a runner never

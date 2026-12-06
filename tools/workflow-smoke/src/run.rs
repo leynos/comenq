@@ -192,7 +192,17 @@ pub(crate) async fn dispatch<'a>(
     let dispatched_at = Utc::now();
     match api.dispatch_workflow(workflow, git_ref, inputs).await? {
         DispatchOutcome::Run { id, html_url } => {
-            let run = api.get_run(id).await?;
+            let run = match api.get_run(id).await {
+                Ok(run) => run,
+                Err(source) => {
+                    let cleanup = cancel_run(api, id, budget.interval).await;
+                    return Err(RunError::Verification {
+                        run_id: id,
+                        source,
+                        cleanup: cleanup.describe(),
+                    });
+                }
+            };
             if !title_contains(&run, token) {
                 let cleanup = cancel_run(api, id, budget.interval).await;
                 return Err(RunError::Correlation {
@@ -203,10 +213,29 @@ pub(crate) async fn dispatch<'a>(
             Ok(OwnedRun::new(api, id, html_url.or(run.html_url), budget))
         }
         DispatchOutcome::Accepted => {
-            let runs = api
-                .list_runs(workflow, "workflow_dispatch", git_ref, dispatched_at)
-                .await?;
-            locate_run(api, runs, token, budget)
+            discover_run(api, workflow, git_ref, dispatched_at, token, budget).await
+        }
+    }
+}
+
+async fn discover_run<'a>(
+    api: &'a dyn GitHubApi,
+    workflow: &str,
+    git_ref: &str,
+    dispatched_at: chrono::DateTime<Utc>,
+    token: &str,
+    budget: PollBudget,
+) -> Result<OwnedRun<'a>, RunError> {
+    let deadline = Instant::now() + budget.queue_timeout;
+    loop {
+        let runs = api
+            .list_runs(workflow, "workflow_dispatch", git_ref, dispatched_at)
+            .await?;
+        match locate_run(api, runs, token, budget) {
+            Err(RunError::NoCorrelatedRun) if Instant::now() < deadline => {
+                tokio::time::sleep(budget.interval).await;
+            }
+            result => return result,
         }
     }
 }
@@ -262,7 +291,15 @@ async fn poll_loop(
 }
 
 fn runner_unavailable(jobs: &[Job]) -> bool {
-    jobs.iter().all(Job::is_queued_without_runner)
+    let mut unfinished = jobs.iter().filter(|job| !is_finished(job)).peekable();
+    if unfinished.peek().is_none() {
+        return false;
+    }
+    unfinished.all(Job::is_queued_without_runner)
+}
+
+fn is_finished(job: &Job) -> bool {
+    job.status.as_deref() == Some("completed") || job.conclusion.is_some()
 }
 
 async fn cancel_run(api: &dyn GitHubApi, run_id: u64, interval: Duration) -> Cleanup {
@@ -311,6 +348,17 @@ pub(crate) enum RunError {
         /// The run identifier.
         run_id: u64,
         /// What happened when the mismatched run was cancelled.
+        cleanup: String,
+    },
+    /// The returned run could not be read for verification.
+    #[error("could not verify dispatched run {run_id}; {cleanup}: {source}")]
+    Verification {
+        /// The run identifier.
+        run_id: u64,
+        /// The GitHub API error.
+        #[source]
+        source: GitHubError,
+        /// What happened when the unverified run was cancelled.
         cleanup: String,
     },
 }

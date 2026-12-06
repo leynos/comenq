@@ -80,6 +80,38 @@ pub(crate) fn failure_without_run(scenario: &str, token: &str, detail: String) -
     ScenarioOutcome {
         report,
         status: ExitStatus::Failure,
+        interrupted: false,
+    }
+}
+
+/// Build a failure report for a run the harness owned and then lost.
+pub(crate) fn failure_with_owned(
+    scenario: &str,
+    token: &str,
+    owned: &OwnedRun<'_>,
+    detail: String,
+) -> ScenarioOutcome {
+    let report = ScenarioReport {
+        scenario: scenario.to_owned(),
+        token: token.to_owned(),
+        run_id: owned.run_id(),
+        html_url: owned.html_url().map(str::to_owned),
+        status: "polling failed".to_owned(),
+        conclusion: "-".to_owned(),
+        jobs: Vec::new(),
+        skipped_jobs: Vec::new(),
+        failed_steps: Vec::new(),
+        cleanup: owned
+            .cleanup()
+            .map(crate::run::Cleanup::describe)
+            .into_iter()
+            .collect(),
+        notes: vec![detail],
+    };
+    ScenarioOutcome {
+        report,
+        status: ExitStatus::Failure,
+        interrupted: false,
     }
 }
 
@@ -89,6 +121,7 @@ pub(crate) fn fail(mut report: ScenarioReport, detail: String) -> ScenarioOutcom
     ScenarioOutcome {
         report,
         status: ExitStatus::Failure,
+        interrupted: false,
     }
 }
 

@@ -57,13 +57,17 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
         Ok(outcome) => outcome,
         Err(error) => {
             owned.cancel().await;
-            return support::failure_without_run(SCENARIO, &token, error.to_string());
+            return support::failure_with_owned(SCENARIO, &token, &owned, error.to_string());
         }
     };
     let observation = outcome.observation().clone();
     let mut report = support::report_for(SCENARIO, &token, &owned, &observation);
     if let Some(status) = terminal_status(&outcome, &mut report) {
-        return ScenarioOutcome { report, status };
+        return ScenarioOutcome {
+            report,
+            status,
+            interrupted: matches!(outcome, PollOutcome::Interrupted(_)),
+        };
     }
     if let Err(detail) =
         verify_completed_run(config, api, owned.run_id(), &observation, &mut report).await
@@ -73,6 +77,7 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
     ScenarioOutcome {
         report,
         status: ExitStatus::Pass,
+        interrupted: false,
     }
 }
 

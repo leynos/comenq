@@ -13,6 +13,10 @@ use thiserror::Error;
 
 /// The largest delay the delayed-comment workflow accepts.
 pub(crate) const MAX_DELAY_MINUTES: u32 = 340;
+/// The job timeout of `.github/workflows/workflow-smoke.yml`.
+pub(crate) const HOST_JOB_TIMEOUT_MINUTES: u64 = 180;
+/// Headroom left for dispatch, correlation, and reporting inside that job.
+const HOST_JOB_MARGIN_MINUTES: u64 = 20;
 
 /// The scenario sets a run may select.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -192,6 +196,7 @@ impl Config {
         if cli.queue_timeout_minutes == 0 || cli.run_timeout_minutes == 0 {
             return Err(ConfigError::ZeroTimeout);
         }
+        validate_budget(cli)?;
         if !cli.workflow_dir.is_dir() {
             return Err(ConfigError::WorkflowDirMissing(cli.workflow_dir.clone()));
         }
@@ -232,6 +237,26 @@ impl Config {
     }
 }
 
+fn validate_budget(cli: &Cli) -> Result<(), ConfigError> {
+    let scenarios: u64 = match cli.scenario {
+        ScenarioSelection::All => 2,
+        ScenarioSelection::DelayedComment | ScenarioSelection::ReleaseDryRun => 1,
+    };
+    let per_scenario = cli
+        .queue_timeout_minutes
+        .saturating_add(cli.run_timeout_minutes);
+    let total = scenarios
+        .saturating_mul(per_scenario)
+        .saturating_add(HOST_JOB_MARGIN_MINUTES);
+    if total > HOST_JOB_TIMEOUT_MINUTES {
+        return Err(ConfigError::BudgetTooLong {
+            total_minutes: total,
+            max_minutes: HOST_JOB_TIMEOUT_MINUTES,
+        });
+    }
+    Ok(())
+}
+
 /// A configuration error that prevents every scenario from running.
 #[derive(Debug, Error)]
 pub(crate) enum ConfigError {
@@ -261,6 +286,18 @@ pub(crate) enum ConfigError {
     /// A timeout is zero.
     #[error("the queue and run timeouts must each be at least one minute")]
     ZeroTimeout,
+    /// The selected scenarios cannot fit inside the host job timeout.
+    #[error(
+        "the selected scenario budgets total {total_minutes} minutes, above the \
+         {max_minutes}-minute host job timeout; lower --queue-timeout-minutes or \
+         --run-timeout-minutes"
+    )]
+    BudgetTooLong {
+        /// The calculated worst-case total.
+        total_minutes: u64,
+        /// The host job timeout.
+        max_minutes: u64,
+    },
     /// The workflow directory is absent.
     #[error("the workflow directory {0} does not exist")]
     WorkflowDirMissing(PathBuf),

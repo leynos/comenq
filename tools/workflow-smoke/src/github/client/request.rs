@@ -2,12 +2,10 @@
 
 use std::{fmt::Write as _, time::Duration};
 
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use crate::github::{Artifact, Job, WorkflowRun};
-
-/// The largest `retry-after` the harness honours.
-const MAX_RETRY_AFTER_SECS: u64 = 60;
 
 /// The HTTP methods the adapter sends.
 #[derive(Debug, Clone, Copy)]
@@ -86,7 +84,19 @@ pub(super) fn retry_after_delay(headers: &http::HeaderMap) -> Option<Duration> {
         .get("retry-after")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.trim().parse::<u64>().ok())
-        .map(|seconds| Duration::from_secs(seconds.min(MAX_RETRY_AFTER_SECS)))
+        .map(Duration::from_secs)
+}
+
+pub(super) fn rate_limit_reset_delay(
+    headers: &http::HeaderMap,
+    now: DateTime<Utc>,
+) -> Option<Duration> {
+    let reset = headers
+        .get("x-ratelimit-reset")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<i64>().ok())?;
+    let seconds = reset.checked_sub(now.timestamp())?;
+    u64::try_from(seconds).ok().map(Duration::from_secs)
 }
 
 pub(super) fn is_rate_limited(

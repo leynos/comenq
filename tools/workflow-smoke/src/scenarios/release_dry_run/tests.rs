@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -281,6 +281,39 @@ async fn a_failed_run_fails_without_cancelling_a_completed_run() {
             .notes
             .iter()
             .any(|note| note.contains("concluded failure"))
+    );
+}
+
+#[tokio::test]
+async fn a_polling_error_preserves_the_owned_run() {
+    let store = Arc::new(Mutex::new(String::new()));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut api = MockGitHubApi::new();
+    capture_token(&mut api, Arc::clone(&store));
+    api.expect_cancel_run().with(eq(7)).returning(|_| Ok(()));
+    let get_store = Arc::clone(&store);
+    let get_calls = Arc::clone(&calls);
+    api.expect_get_run().returning(move |_| {
+        let call = get_calls.fetch_add(1, Ordering::SeqCst);
+        let token = get_store.lock().expect("token store lock").clone();
+        match call {
+            0 => Ok(completed_run(&token, "success")),
+            1 => Err(GitHubError::Transport("boom".to_owned())),
+            _ => Ok(completed_run(&token, "cancelled")),
+        }
+    });
+
+    let outcome = run(&config(), &api).await;
+
+    assert_eq!(outcome.status, ExitStatus::Failure);
+    assert_eq!(outcome.report.run_id, 7);
+    assert_eq!(outcome.report.cleanup, vec!["cancelled".to_owned()]);
+    assert!(
+        outcome
+            .report
+            .notes
+            .iter()
+            .any(|note| note.contains("boom"))
     );
 }
 

@@ -77,13 +77,17 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
         Ok(outcome) => outcome,
         Err(error) => {
             owned.cancel().await;
-            return support::failure_without_run(SCENARIO, &token, error.to_string());
+            return support::failure_with_owned(SCENARIO, &token, &owned, error.to_string());
         }
     };
     let observation = outcome.observation().clone();
     let mut report = support::report_for(SCENARIO, &token, &owned, &observation);
     if let Some(status) = terminal_status(&outcome, &mut report) {
-        return ScenarioOutcome { report, status };
+        return ScenarioOutcome {
+            report,
+            status,
+            interrupted: matches!(outcome, PollOutcome::Interrupted(_)),
+        };
     }
     let check = CommentCheck {
         api,
@@ -98,6 +102,7 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
     ScenarioOutcome {
         report,
         status: ExitStatus::Pass,
+        interrupted: false,
     }
 }
 
@@ -121,30 +126,105 @@ async fn verify_completed_run(
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
-    if observation.conclusion() != "success" {
-        return Err(format!("the run concluded {}", observation.conclusion()));
-    }
-    verify_runners(config, observation, report)?;
-    check_wait(observation, config.delay_minutes)?;
     if check.dry_run {
+        validate_run(config, observation, report)?;
         check_step_conclusion(observation, COMMENT_STEP, "skipped")?;
         assert_no_token_comment(check.api, check.pr_number, check.token, check.dispatched_at)
             .await?;
         report
             .notes
             .push("dry run: the comment step was skipped".to_owned());
-    } else {
-        check_step_conclusion(observation, COMMENT_STEP, "success")?;
-        assert_and_clean_comment(
-            check.api,
-            check.pr_number,
-            check.token,
-            check.dispatched_at,
-            report,
-        )
-        .await?;
+        return Ok(());
+    }
+    let mut validation = validate_run(config, observation, report);
+    if validation.is_ok()
+        && let Err(detail) = check_step_conclusion(observation, COMMENT_STEP, "success")
+    {
+        validation = Err(detail);
+    }
+    let require_comment = validation.is_ok();
+    let cleanup = cleanup_comment(check, report, require_comment).await;
+    combine(validation, cleanup)
+}
+
+fn validate_run(
+    config: &Config,
+    observation: &Observation,
+    report: &mut ScenarioReport,
+) -> Result<(), String> {
+    if observation.conclusion() != "success" {
+        return Err(format!("the run concluded {}", observation.conclusion()));
+    }
+    verify_runners(config, observation, report)?;
+    check_wait(observation, config.delay_minutes)
+}
+
+async fn cleanup_comment(
+    check: &CommentCheck<'_>,
+    report: &mut ScenarioReport,
+    require_comment: bool,
+) -> Result<(), String> {
+    let comments = check
+        .api
+        .list_issue_comments(check.pr_number, check.dispatched_at)
+        .await
+        .map_err(|error| error.to_string())?;
+    let matching: Vec<&IssueComment> = comments
+        .iter()
+        .filter(|comment| comment.body.contains(check.token))
+        .collect();
+    if matching.is_empty() {
+        return if require_comment {
+            Err("expected one token-bearing comment, found 0".to_owned())
+        } else {
+            Ok(())
+        };
+    }
+    if matching.len() != 1 {
+        return Err(format!(
+            "expected one token-bearing comment, found {}",
+            matching.len()
+        ));
+    }
+    let Some(comment) = matching.first() else {
+        return Err("the token-bearing comment disappeared".to_owned());
+    };
+    if comment.user.login != COMMENT_AUTHOR {
+        return Err(format!(
+            "the comment was posted by {}, not {COMMENT_AUTHOR}",
+            comment.user.login
+        ));
+    }
+    check
+        .api
+        .delete_issue_comment(comment.id)
+        .await
+        .map_err(|error| error.to_string())?;
+    report
+        .cleanup
+        .push(format!("deleted comment {}", comment.id));
+    let after = check
+        .api
+        .list_issue_comments(check.pr_number, check.dispatched_at)
+        .await
+        .map_err(|error| error.to_string())?;
+    if after
+        .iter()
+        .any(|comment| comment.body.contains(check.token))
+    {
+        return Err("the comment survived deletion".to_owned());
     }
     Ok(())
+}
+
+fn combine(validation: Result<(), String>, cleanup: Result<(), String>) -> Result<(), String> {
+    match (validation, cleanup) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Err(validation), Err(cleanup)) => {
+            Err(format!("{validation}; cleanup also failed: {cleanup}"))
+        }
+    }
 }
 
 fn poll_budget(config: &Config) -> PollBudget {
@@ -283,52 +363,6 @@ async fn assert_no_token_comment(
     } else {
         Ok(())
     }
-}
-
-async fn assert_and_clean_comment(
-    api: &dyn GitHubApi,
-    number: u64,
-    token: &str,
-    since: DateTime<Utc>,
-    report: &mut ScenarioReport,
-) -> Result<(), String> {
-    let comments = api
-        .list_issue_comments(number, since)
-        .await
-        .map_err(|error| error.to_string())?;
-    let matching: Vec<&IssueComment> = comments
-        .iter()
-        .filter(|comment| comment.body.contains(token))
-        .collect();
-    if matching.len() != 1 {
-        return Err(format!(
-            "expected one token-bearing comment, found {}",
-            matching.len()
-        ));
-    }
-    let Some(comment) = matching.first() else {
-        return Err("the token-bearing comment disappeared".to_owned());
-    };
-    if comment.user.login != COMMENT_AUTHOR {
-        return Err(format!(
-            "the comment was posted by {}, not {COMMENT_AUTHOR}",
-            comment.user.login
-        ));
-    }
-    api.delete_issue_comment(comment.id)
-        .await
-        .map_err(|error| error.to_string())?;
-    report
-        .cleanup
-        .push(format!("deleted comment {}", comment.id));
-    let after = api
-        .list_issue_comments(number, since)
-        .await
-        .map_err(|error| error.to_string())?;
-    if after.iter().any(|comment| comment.body.contains(token)) {
-        return Err("the comment survived deletion".to_owned());
-    }
-    Ok(())
 }
 
 #[cfg(test)]

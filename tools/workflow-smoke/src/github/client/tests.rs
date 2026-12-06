@@ -5,6 +5,8 @@
     reason = "test fixtures use expect to state their assumptions"
 )]
 
+use std::time::Duration;
+
 use chrono::{TimeZone, Utc};
 use comenq::RepoSlug;
 use serde_json::json;
@@ -92,6 +94,22 @@ async fn dispatch_without_details_is_accepted() {
         .expect("the dispatch succeeds");
 
     assert_eq!(outcome, DispatchOutcome::Accepted);
+}
+
+#[tokio::test]
+async fn a_stalled_response_times_out() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(2)))
+        .mount(&server)
+        .await;
+
+    let error = adapter(&server)
+        .dispatch_workflow("delayed-pr-comment.yml", "main", json!({}))
+        .await
+        .expect_err("the stalled body exceeds the request deadline");
+
+    assert!(matches!(error, GitHubError::Timeout { .. }));
 }
 
 #[tokio::test]

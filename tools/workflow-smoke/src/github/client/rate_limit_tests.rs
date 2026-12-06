@@ -5,8 +5,12 @@
     reason = "test fixtures use expect to state their assumptions"
 )]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 
+use chrono::Utc;
 use comenq::RepoSlug;
 use serde_json::json;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::method};
@@ -14,7 +18,7 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::m
 use crate::github::{DispatchOutcome, GitHubApi, GitHubError};
 
 use super::OctocrabGitHub;
-use super::request::{encode, is_rate_limited, retry_after_delay};
+use super::request::{encode, is_rate_limited, rate_limit_reset_delay, retry_after_delay};
 
 fn repo() -> RepoSlug {
     "leynos/comenq".parse().expect("the test slug parses")
@@ -32,6 +36,44 @@ impl Respond for RateLimitThenOk {
     fn respond(&self, _request: &Request) -> ResponseTemplate {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             ResponseTemplate::new(429).insert_header("retry-after", "0")
+        } else {
+            ResponseTemplate::new(200).set_body_json(json!({
+                "workflow_run_id": 7,
+                "html_url": "https://example.test/runs/7"
+            }))
+        }
+    }
+}
+
+struct TooLongRetryAfter;
+
+impl Respond for TooLongRetryAfter {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        ResponseTemplate::new(429).insert_header("retry-after", "120")
+    }
+}
+
+struct SecondaryLimit;
+
+impl Respond for SecondaryLimit {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        ResponseTemplate::new(403)
+            .insert_header("x-ratelimit-remaining", "0")
+            .set_body_string("You have exceeded a secondary rate limit")
+    }
+}
+
+struct ResetThenOk {
+    calls: AtomicUsize,
+}
+
+impl Respond for ResetThenOk {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            let reset = Utc::now().timestamp() + 1;
+            ResponseTemplate::new(403)
+                .insert_header("x-ratelimit-remaining", "0")
+                .insert_header("x-ratelimit-reset", reset.to_string())
         } else {
             ResponseTemplate::new(200).set_body_json(json!({
                 "workflow_run_id": 7,
@@ -86,6 +128,75 @@ async fn a_permission_403_is_not_retried() {
         .expect("the server records requests");
     assert_eq!(requests.len(), 1);
 }
+
+#[tokio::test]
+async fn a_too_long_retry_after_is_terminal() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(TooLongRetryAfter)
+        .mount(&server)
+        .await;
+
+    let error = adapter(&server)
+        .dispatch_workflow("delayed-pr-comment.yml", "main", json!({}))
+        .await
+        .expect_err("the requested wait exceeds the budget");
+
+    assert!(matches!(
+        error,
+        GitHubError::RetryAfterTooLong { wait_seconds: 120 }
+    ));
+    let requests = server
+        .received_requests()
+        .await
+        .expect("the server records requests");
+    assert_eq!(requests.len(), 1, "the harness must not retry early");
+}
+
+#[tokio::test]
+async fn a_secondary_limit_retries_before_giving_up() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(SecondaryLimit)
+        .mount(&server)
+        .await;
+
+    let error = adapter(&server)
+        .dispatch_workflow("delayed-pr-comment.yml", "main", json!({}))
+        .await
+        .expect_err("the secondary limit does not clear");
+
+    assert!(matches!(error, GitHubError::RateLimited { attempts: 3 }));
+    let requests = server
+        .received_requests()
+        .await
+        .expect("the server records requests");
+    assert_eq!(requests.len(), 3);
+}
+
+#[tokio::test]
+async fn a_reset_header_schedules_the_retry() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResetThenOk {
+            calls: AtomicUsize::new(0),
+        })
+        .mount(&server)
+        .await;
+
+    let outcome = adapter(&server)
+        .dispatch_workflow("delayed-pr-comment.yml", "main", json!({}))
+        .await
+        .expect("the retry succeeds after the reset");
+
+    assert!(matches!(outcome, DispatchOutcome::Run { id: 7, .. }));
+    let requests = server
+        .received_requests()
+        .await
+        .expect("the server records requests");
+    assert_eq!(requests.len(), 2);
+}
+
 #[test]
 fn percent_encoding_escapes_path_and_query_separators() {
     assert_eq!(encode("a/b c"), "a%2Fb%20c");
@@ -93,12 +204,26 @@ fn percent_encoding_escapes_path_and_query_separators() {
 }
 
 #[test]
-fn retry_after_is_bounded() {
+fn retry_after_is_preserved() {
     let mut headers = http::HeaderMap::new();
     headers.insert("retry-after", "120".parse().expect("a header value"));
+    assert_eq!(retry_after_delay(&headers), Some(Duration::from_secs(120)));
+}
+
+#[test]
+fn reset_delay_uses_the_server_epoch() {
+    let now = Utc::now();
+    let mut headers = http::HeaderMap::new();
+    headers.insert(
+        "x-ratelimit-reset",
+        (now.timestamp() + 90)
+            .to_string()
+            .parse()
+            .expect("a header value"),
+    );
     assert_eq!(
-        retry_after_delay(&headers),
-        Some(std::time::Duration::from_secs(60))
+        rate_limit_reset_delay(&headers, now),
+        Some(Duration::from_secs(90))
     );
 }
 

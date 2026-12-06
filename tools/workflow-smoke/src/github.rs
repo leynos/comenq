@@ -208,6 +208,21 @@ pub(crate) enum GitHubError {
         /// The number of attempts made.
         attempts: u32,
     },
+    /// GitHub asked for a retry longer than the harness will wait.
+    #[error(
+        "GitHub asked for a {wait_seconds}-second retry, above the harness's \
+         60-second budget"
+    )]
+    RetryAfterTooLong {
+        /// The server-requested wait.
+        wait_seconds: u64,
+    },
+    /// A request exceeded the harness deadline.
+    #[error("GitHub API request to {path} timed out")]
+    Timeout {
+        /// The request path.
+        path: String,
+    },
 }
 
 #[cfg(test)]

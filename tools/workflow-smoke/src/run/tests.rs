@@ -8,7 +8,7 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -73,6 +73,44 @@ async fn returned_run_details_are_verified_by_title() {
     .expect("the run is correlated");
 
     assert_eq!(owned.run_id(), 7);
+}
+
+#[tokio::test]
+async fn a_verification_failure_cancels_the_returned_run() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut api = MockGitHubApi::new();
+    api.expect_dispatch_workflow().returning(|_, _, _| {
+        Ok(DispatchOutcome::Run {
+            id: 7,
+            html_url: None,
+        })
+    });
+    api.expect_cancel_run()
+        .with(eq(7))
+        .times(1)
+        .returning(|_| Ok(()));
+    let counter = Arc::clone(&calls);
+    api.expect_get_run().returning(move |_| {
+        if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+            Err(GitHubError::Transport("boom".to_owned()))
+        } else {
+            Ok(run("completed", Some("cancelled"), "unrelated"))
+        }
+    });
+
+    let error = dispatch(
+        &api,
+        "release-dry-run.yml",
+        "main",
+        "smoke-token",
+        json!({}),
+        budget(20, 60),
+    )
+    .await
+    .err()
+    .expect("the verification failure is fatal");
+
+    assert!(matches!(error, RunError::Verification { run_id: 7, .. }));
 }
 
 #[tokio::test]
@@ -151,7 +189,7 @@ async fn a_204_dispatch_locates_the_single_matching_run() {
     assert_eq!(owned.run_id(), 7);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_204_dispatch_without_a_match_is_rejected() {
     let mut api = MockGitHubApi::new();
     api.expect_dispatch_workflow()
@@ -172,6 +210,36 @@ async fn a_204_dispatch_without_a_match_is_rejected() {
     .expect("an unmatched dispatch is fatal");
 
     assert!(matches!(error, RunError::NoCorrelatedRun));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_204_dispatch_waits_for_the_run_to_appear() {
+    let mut api = MockGitHubApi::new();
+    api.expect_dispatch_workflow()
+        .returning(|_, _, _| Ok(DispatchOutcome::Accepted));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    api.expect_list_runs().returning(move |_, _, _, _| {
+        if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+            Ok(Vec::new())
+        } else {
+            Ok(vec![run("queued", None, "Release Dry Run [smoke-token]")])
+        }
+    });
+
+    let owned = dispatch(
+        &api,
+        "release-dry-run.yml",
+        "main",
+        "smoke-token",
+        json!({}),
+        budget(20, 60),
+    )
+    .await
+    .expect("the run appears after one retry");
+
+    assert_eq!(owned.run_id(), 7);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -246,6 +314,35 @@ async fn a_queue_budget_expiry_is_reported() {
 
     assert!(matches!(outcome, PollOutcome::QueueTimeout(_)));
     assert_eq!(outcome.observation().status(), "queued");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_completed_job_does_not_hide_a_queued_runner_fault() {
+    let mut api = MockGitHubApi::new();
+    api.expect_get_run()
+        .returning(|_| Ok(run("in_progress", None, "Release Dry Run [smoke-token]")));
+    api.expect_list_jobs().returning(|_| {
+        Ok(vec![
+            Job {
+                name: "metadata".to_owned(),
+                status: Some("completed".to_owned()),
+                conclusion: Some("success".to_owned()),
+                runner_name: Some("runner-1".to_owned()),
+                ..Job::default()
+            },
+            Job {
+                name: "build".to_owned(),
+                status: Some("queued".to_owned()),
+                ..Job::default()
+            },
+        ])
+    });
+
+    let outcome = poll_loop(&api, 7, budget(20, 60))
+        .await
+        .expect("polling succeeds");
+
+    assert!(matches!(outcome, PollOutcome::QueueTimeout(_)));
 }
 
 #[tokio::test(start_paused = true)]
