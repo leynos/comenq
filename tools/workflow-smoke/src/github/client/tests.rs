@@ -11,7 +11,7 @@ use chrono::{TimeZone, Utc};
 use comenq::RepoSlug;
 use serde_json::json;
 use wiremock::{
-    Mock, MockServer, ResponseTemplate,
+    Mock, MockServer, Request, Respond, ResponseTemplate,
     matchers::{body_json, header, method, path, query_param},
 };
 
@@ -299,6 +299,43 @@ async fn comments_are_filtered_by_creation_time() {
     let comment = comments.first().expect("one comment");
     assert_eq!(comment.id, 5);
     assert_eq!(comment.user.login, "github-actions[bot]");
+}
+
+struct FullCommentPage;
+
+impl Respond for FullCommentPage {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        let comments: Vec<serde_json::Value> = (0..100)
+            .map(|id| {
+                json!({
+                    "id": id,
+                    "user": {"login": "someone"},
+                    "body": "unrelated"
+                })
+            })
+            .collect();
+        ResponseTemplate::new(200).set_body_json(comments)
+    }
+}
+
+#[tokio::test]
+async fn a_full_comment_page_cap_is_terminal() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(base("/issues/167/comments")))
+        .respond_with(FullCommentPage)
+        .mount(&server)
+        .await;
+
+    let error = adapter(&server)
+        .list_issue_comments(167, timestamp())
+        .await
+        .expect_err("a full last page is not a complete listing");
+
+    assert!(matches!(
+        error,
+        GitHubError::TooManyComments { pages: 10, .. }
+    ));
 }
 
 #[tokio::test]

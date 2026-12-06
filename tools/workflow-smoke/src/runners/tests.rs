@@ -185,6 +185,42 @@ fn verify_rejects_undeclared_labels() {
 }
 
 #[test]
+fn verify_rejects_labels_borrowed_from_another_job() {
+    let declared = DeclaredWorkflow {
+        jobs: vec![
+            DeclaredJob {
+                name: "metadata".to_owned(),
+                labels: BTreeSet::from(["ubuntu-latest".to_owned()]),
+            },
+            DeclaredJob {
+                name: "build".to_owned(),
+                labels: BTreeSet::from(["namespace-profile-default".to_owned()]),
+            },
+        ],
+    };
+    let observed = observed("build", &["ubuntu-latest"], Some("runner-1"));
+    let error = verify(&declared, &[observed], None)
+        .expect_err("the labels belong to another job's declaration");
+    assert!(matches!(error, RunnerError::UndeclaredLabels { .. }));
+}
+
+#[test]
+fn verify_matches_a_templated_matrix_job() {
+    let declared = DeclaredWorkflow {
+        jobs: vec![DeclaredJob {
+            name: "release / Build ${{ matrix.bin }} for ${{ matrix.target }}".to_owned(),
+            labels: BTreeSet::from(["namespace-profile-default".to_owned()]),
+        }],
+    };
+    let observed = observed(
+        "release / Build comenq for x86_64-unknown-linux-gnu",
+        &["namespace-profile-default"],
+        Some("runner-1"),
+    );
+    verify(&declared, &[observed], None).expect("the matrix job matches its template");
+}
+
+#[test]
 fn verify_rejects_a_missing_runner_name() {
     let declared = declare("build", &["ubuntu-latest"]);
     let error = verify(

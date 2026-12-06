@@ -7,7 +7,7 @@
 //! queue and whole-run budgets, and a run that ends without success is
 //! cancelled before its failure is reported.
 
-use std::{future::Future, time::Duration};
+use std::{collections::BTreeMap, future::Future, time::Duration};
 
 use chrono::Utc;
 use thiserror::Error;
@@ -82,6 +82,8 @@ impl Observation {
 pub(crate) enum Cleanup {
     /// The run reported a cancelled conclusion.
     Cancelled,
+    /// The run completed with a different conclusion before cancellation.
+    Completed(String),
     /// The cancellation could not be confirmed.
     Failed(String),
 }
@@ -91,8 +93,16 @@ impl Cleanup {
     pub(crate) fn describe(&self) -> String {
         match self {
             Self::Cancelled => "cancelled".to_owned(),
+            Self::Completed(conclusion) => {
+                format!("run completed with conclusion {conclusion}")
+            }
             Self::Failed(detail) => format!("cancellation failed: {detail}"),
         }
+    }
+
+    /// Report whether the run is confirmed unable to post anything further.
+    pub(crate) fn is_terminal(&self) -> bool {
+        matches!(self, Self::Cancelled | Self::Completed(_))
     }
 }
 
@@ -103,6 +113,8 @@ pub(crate) struct OwnedRun<'a> {
     html_url: Option<String>,
     budget: PollBudget,
     cleanup: Option<Cleanup>,
+    interrupted: bool,
+    interruption_note: Option<String>,
 }
 
 impl<'a> OwnedRun<'a> {
@@ -118,6 +130,8 @@ impl<'a> OwnedRun<'a> {
             html_url,
             budget,
             cleanup: None,
+            interrupted: false,
+            interruption_note: None,
         }
     }
 
@@ -134,6 +148,16 @@ impl<'a> OwnedRun<'a> {
     /// The cleanup action taken, when one was needed.
     pub(crate) fn cleanup(&self) -> Option<&Cleanup> {
         self.cleanup.as_ref()
+    }
+
+    /// Report whether an operator interrupted the poll.
+    pub(crate) fn is_interrupted(&self) -> bool {
+        self.interrupted
+    }
+
+    /// The error from the final observation during an interruption, if any.
+    pub(crate) fn interruption_note(&self) -> Option<&str> {
+        self.interruption_note.as_deref()
     }
 
     /// Follow the run until it finishes, a budget expires, or the operator
@@ -161,8 +185,23 @@ impl<'a> OwnedRun<'a> {
         let budget = self.budget;
         let outcome = tokio::select! {
             result = poll_loop(api, run_id, budget) => result?,
-            _ = shutdown => PollOutcome::Interrupted(observe(api, run_id).await?),
+            _ = shutdown => {
+                let observation = match observe(api, run_id).await {
+                    Ok(observation) => observation,
+                    Err(error) => {
+                        self.interruption_note = Some(error.to_string());
+                        Observation {
+                            run: unknown_run(run_id),
+                            jobs: Vec::new(),
+                        }
+                    }
+                };
+                PollOutcome::Interrupted(observation)
+            }
         };
+        if matches!(outcome, PollOutcome::Interrupted(_)) {
+            self.interrupted = true;
+        }
         if !matches!(outcome, PollOutcome::Completed(_)) {
             self.cancel().await;
         }
@@ -262,6 +301,16 @@ fn locate_run<'a>(
     }
 }
 
+fn unknown_run(run_id: u64) -> WorkflowRun {
+    WorkflowRun {
+        id: run_id,
+        status: Some("unknown".to_owned()),
+        conclusion: None,
+        display_title: None,
+        html_url: None,
+    }
+}
+
 fn title_contains(run: &WorkflowRun, token: &str) -> bool {
     run.display_title
         .as_deref()
@@ -280,38 +329,50 @@ async fn poll_loop(
     budget: PollBudget,
 ) -> Result<PollOutcome, RunError> {
     let start = Instant::now();
-    let mut runner_unavailable_since: Option<Instant> = None;
+    let mut queued_since: BTreeMap<String, Instant> = BTreeMap::new();
     loop {
         let observation = observe(api, run_id).await?;
         if observation.run.status.as_deref() == Some("completed") {
             return Ok(PollOutcome::Completed(observation));
         }
-        if runner_unavailable(&observation.jobs) {
-            runner_unavailable_since.get_or_insert_with(Instant::now);
-        } else {
-            runner_unavailable_since = None;
+        let now = Instant::now();
+        let unfinished: Vec<&Job> = observation
+            .jobs
+            .iter()
+            .filter(|job| !is_finished(job))
+            .collect();
+        queued_since.retain(|name, _| {
+            unfinished
+                .iter()
+                .any(|job| &job.name == name && job.is_queued_without_runner())
+        });
+        for job in &unfinished {
+            if job.is_queued_without_runner() {
+                queued_since.entry(job.name.clone()).or_insert(now);
+            }
         }
-        if runner_unavailable_since.is_some_and(|since| since.elapsed() >= budget.queue_timeout) {
+        if queued_since
+            .values()
+            .any(|since| now.saturating_duration_since(*since) >= budget.queue_timeout)
+        {
             return Ok(PollOutcome::QueueTimeout(observation));
         }
-        let elapsed = start.elapsed();
+        let elapsed = now.saturating_duration_since(start);
         if elapsed >= budget.run_timeout {
             return Ok(PollOutcome::RunTimeout(observation));
         }
         let run_remaining = budget.run_timeout.saturating_sub(elapsed);
-        let queue_remaining = runner_unavailable_since.map_or(run_remaining, |since| {
-            budget.queue_timeout.saturating_sub(since.elapsed())
-        });
+        let queue_remaining = queued_since
+            .values()
+            .map(|since| {
+                budget
+                    .queue_timeout
+                    .saturating_sub(now.saturating_duration_since(*since))
+            })
+            .min()
+            .unwrap_or(run_remaining);
         tokio::time::sleep(budget.interval.min(run_remaining).min(queue_remaining)).await;
     }
-}
-
-fn runner_unavailable(jobs: &[Job]) -> bool {
-    let mut unfinished = jobs.iter().filter(|job| !is_finished(job)).peekable();
-    if unfinished.peek().is_none() {
-        return false;
-    }
-    unfinished.all(Job::is_queued_without_runner)
 }
 
 fn is_finished(job: &Job) -> bool {
@@ -329,10 +390,7 @@ async fn cancel_run(api: &dyn GitHubApi, run_id: u64, interval: Duration) -> Cle
                 return if run.conclusion.as_deref() == Some("cancelled") {
                     Cleanup::Cancelled
                 } else {
-                    Cleanup::Failed(format!(
-                        "run completed with conclusion {}",
-                        run.conclusion.as_deref().unwrap_or("none")
-                    ))
+                    Cleanup::Completed(run.conclusion.unwrap_or_else(|| "none".to_owned()))
                 };
             }
             Ok(_) => {

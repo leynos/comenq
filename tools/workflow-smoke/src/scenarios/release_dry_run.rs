@@ -63,10 +63,15 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
     let observation = outcome.observation().clone();
     let mut report = support::report_for(SCENARIO, &token, &owned, &observation);
     if let Some(status) = terminal_status(&outcome, &mut report) {
+        if let Some(note) = owned.interruption_note() {
+            report
+                .notes
+                .push(format!("the final observation failed: {note}"));
+        }
         return ScenarioOutcome {
             report,
             status,
-            interrupted: matches!(outcome, PollOutcome::Interrupted(_)),
+            interrupted: owned.is_interrupted(),
         };
     }
     if let Err(detail) =

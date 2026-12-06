@@ -543,7 +543,9 @@ does, and Dependabot owns future pin bumps.
 
 ### Token permissions
 
-The harness uses the workflow's `GITHUB_TOKEN`; it never reads a personal token.
+The harness reads `GH_TOKEN`, falling back to `GITHUB_TOKEN`. The smoke
+workflow binds `GH_TOKEN` to `secrets.GITHUB_TOKEN`, so a CI-hosted run always
+uses the workflow token; a local operator may supply either variable.
 `.github/workflows/workflow-smoke.yml` grants exactly these permissions at job
 level:
 

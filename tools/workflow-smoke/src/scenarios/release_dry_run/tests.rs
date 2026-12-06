@@ -15,6 +15,7 @@ use std::{
 };
 
 use mockall::predicate::eq;
+use rstest::{fixture, rstest};
 
 use crate::{
     config::{Config, ScenarioSelection},
@@ -23,6 +24,22 @@ use crate::{
 };
 
 use super::run;
+
+/// A mock client whose dispatch captures the scenario's correlation token.
+struct Captured {
+    /// The mock GitHub API.
+    api: MockGitHubApi,
+    /// The token the mock dispatch captured.
+    store: Arc<Mutex<String>>,
+}
+
+#[fixture]
+fn captured() -> Captured {
+    let store = Arc::new(Mutex::new(String::new()));
+    let mut api = MockGitHubApi::new();
+    capture_token(&mut api, Arc::clone(&store));
+    Captured { api, store }
+}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -133,16 +150,20 @@ fn expect_completed_run(
     });
 }
 
+#[rstest]
 #[tokio::test]
-async fn a_well_formed_dry_run_passes() {
-    let store = Arc::new(Mutex::new(String::new()));
-    let mut api = MockGitHubApi::new();
-    capture_token(&mut api, Arc::clone(&store));
-    expect_completed_run(&mut api, Arc::clone(&store), "success");
-    api.expect_list_jobs().returning(|_| Ok(passing_jobs()));
-    api.expect_list_artifacts().returning(|_| Ok(Vec::new()));
+async fn a_well_formed_dry_run_passes(mut captured: Captured) {
+    expect_completed_run(&mut captured.api, Arc::clone(&captured.store), "success");
+    captured
+        .api
+        .expect_list_jobs()
+        .returning(|_| Ok(passing_jobs()));
+    captured
+        .api
+        .expect_list_artifacts()
+        .returning(|_| Ok(Vec::new()));
 
-    let outcome = run(&config(), &api).await;
+    let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::Pass);
     assert_eq!(
@@ -158,13 +179,11 @@ async fn a_well_formed_dry_run_passes() {
     );
 }
 
+#[rstest]
 #[tokio::test]
-async fn a_publishing_job_that_is_not_skipped_fails() {
-    let store = Arc::new(Mutex::new(String::new()));
-    let mut api = MockGitHubApi::new();
-    capture_token(&mut api, Arc::clone(&store));
-    expect_completed_run(&mut api, Arc::clone(&store), "success");
-    api.expect_list_jobs().returning(|_| {
+async fn a_publishing_job_that_is_not_skipped_fails(mut captured: Captured) {
+    expect_completed_run(&mut captured.api, Arc::clone(&captured.store), "success");
+    captured.api.expect_list_jobs().returning(|_| {
         let mut jobs = passing_jobs();
         if let Some(publish) = jobs.iter_mut().find(|job| job.name.contains("Publish")) {
             publish.conclusion = Some("success".to_owned());
@@ -173,7 +192,7 @@ async fn a_publishing_job_that_is_not_skipped_fails() {
         Ok(jobs)
     });
 
-    let outcome = run(&config(), &api).await;
+    let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -185,19 +204,17 @@ async fn a_publishing_job_that_is_not_skipped_fails() {
     );
 }
 
+#[rstest]
 #[tokio::test]
-async fn a_missing_matrix_build_fails_and_lists_the_jobs() {
-    let store = Arc::new(Mutex::new(String::new()));
-    let mut api = MockGitHubApi::new();
-    capture_token(&mut api, Arc::clone(&store));
-    expect_completed_run(&mut api, Arc::clone(&store), "success");
-    api.expect_list_jobs().returning(|_| {
+async fn a_missing_matrix_build_fails_and_lists_the_jobs(mut captured: Captured) {
+    expect_completed_run(&mut captured.api, Arc::clone(&captured.store), "success");
+    captured.api.expect_list_jobs().returning(|_| {
         let mut jobs = passing_jobs();
         jobs.retain(|job| !job.name.contains("aarch64"));
         Ok(jobs)
     });
 
-    let outcome = run(&config(), &api).await;
+    let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -209,13 +226,11 @@ async fn a_missing_matrix_build_fails_and_lists_the_jobs() {
     );
 }
 
+#[rstest]
 #[tokio::test]
-async fn a_failed_policy_job_fails() {
-    let store = Arc::new(Mutex::new(String::new()));
-    let mut api = MockGitHubApi::new();
-    capture_token(&mut api, Arc::clone(&store));
-    expect_completed_run(&mut api, Arc::clone(&store), "success");
-    api.expect_list_jobs().returning(|_| {
+async fn a_failed_policy_job_fails(mut captured: Captured) {
+    expect_completed_run(&mut captured.api, Arc::clone(&captured.store), "success");
+    captured.api.expect_list_jobs().returning(|_| {
         let mut jobs = passing_jobs();
         if let Some(policy) = jobs
             .iter_mut()
@@ -226,7 +241,7 @@ async fn a_failed_policy_job_fails() {
         Ok(jobs)
     });
 
-    let outcome = run(&config(), &api).await;
+    let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -238,21 +253,22 @@ async fn a_failed_policy_job_fails() {
     );
 }
 
+#[rstest]
 #[tokio::test]
-async fn an_unexpected_artefact_fails_and_names_it() {
-    let store = Arc::new(Mutex::new(String::new()));
-    let mut api = MockGitHubApi::new();
-    capture_token(&mut api, Arc::clone(&store));
-    expect_completed_run(&mut api, Arc::clone(&store), "success");
-    api.expect_list_jobs().returning(|_| Ok(passing_jobs()));
-    api.expect_list_artifacts().returning(|_| {
+async fn an_unexpected_artefact_fails_and_names_it(mut captured: Captured) {
+    expect_completed_run(&mut captured.api, Arc::clone(&captured.store), "success");
+    captured
+        .api
+        .expect_list_jobs()
+        .returning(|_| Ok(passing_jobs()));
+    captured.api.expect_list_artifacts().returning(|_| {
         Ok(vec![Artifact {
             id: 9,
             name: "comenq-amd64".to_owned(),
         }])
     });
 
-    let outcome = run(&config(), &api).await;
+    let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -264,15 +280,16 @@ async fn an_unexpected_artefact_fails_and_names_it() {
     );
 }
 
+#[rstest]
 #[tokio::test]
-async fn a_failed_run_fails_without_cancelling_a_completed_run() {
-    let store = Arc::new(Mutex::new(String::new()));
-    let mut api = MockGitHubApi::new();
-    capture_token(&mut api, Arc::clone(&store));
-    expect_completed_run(&mut api, Arc::clone(&store), "failure");
-    api.expect_list_jobs().returning(|_| Ok(passing_jobs()));
+async fn a_failed_run_fails_without_cancelling_a_completed_run(mut captured: Captured) {
+    expect_completed_run(&mut captured.api, Arc::clone(&captured.store), "failure");
+    captured
+        .api
+        .expect_list_jobs()
+        .returning(|_| Ok(passing_jobs()));
 
-    let outcome = run(&config(), &api).await;
+    let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -284,16 +301,18 @@ async fn a_failed_run_fails_without_cancelling_a_completed_run() {
     );
 }
 
+#[rstest]
 #[tokio::test]
-async fn a_polling_error_preserves_the_owned_run() {
-    let store = Arc::new(Mutex::new(String::new()));
+async fn a_polling_error_preserves_the_owned_run(mut captured: Captured) {
     let calls = Arc::new(AtomicUsize::new(0));
-    let mut api = MockGitHubApi::new();
-    capture_token(&mut api, Arc::clone(&store));
-    api.expect_cancel_run().with(eq(7)).returning(|_| Ok(()));
-    let get_store = Arc::clone(&store);
+    captured
+        .api
+        .expect_cancel_run()
+        .with(eq(7))
+        .returning(|_| Ok(()));
+    let get_store = Arc::clone(&captured.store);
     let get_calls = Arc::clone(&calls);
-    api.expect_get_run().returning(move |_| {
+    captured.api.expect_get_run().returning(move |_| {
         let call = get_calls.fetch_add(1, Ordering::SeqCst);
         let token = get_store.lock().expect("token store lock").clone();
         match call {
@@ -303,7 +322,7 @@ async fn a_polling_error_preserves_the_owned_run() {
         }
     });
 
-    let outcome = run(&config(), &api).await;
+    let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert_eq!(outcome.report.run_id, 7);
@@ -317,20 +336,22 @@ async fn a_polling_error_preserves_the_owned_run() {
     );
 }
 
+#[rstest]
 #[tokio::test(start_paused = true)]
-async fn a_queue_timeout_reports_an_unavailable_runner() {
-    let store = Arc::new(Mutex::new(String::new()));
+async fn a_queue_timeout_reports_an_unavailable_runner(mut captured: Captured) {
     let cancelled = Arc::new(AtomicBool::new(false));
-    let mut api = MockGitHubApi::new();
-    capture_token(&mut api, Arc::clone(&store));
     let flag = Arc::clone(&cancelled);
-    api.expect_cancel_run().with(eq(7)).returning(move |_| {
-        flag.store(true, Ordering::SeqCst);
-        Ok(())
-    });
+    captured
+        .api
+        .expect_cancel_run()
+        .with(eq(7))
+        .returning(move |_| {
+            flag.store(true, Ordering::SeqCst);
+            Ok(())
+        });
     let flag = Arc::clone(&cancelled);
-    let get_store = Arc::clone(&store);
-    api.expect_get_run().returning(move |_| {
+    let get_store = Arc::clone(&captured.store);
+    captured.api.expect_get_run().returning(move |_| {
         let token = get_store.lock().expect("token store lock").clone();
         if flag.load(Ordering::SeqCst) {
             Ok(completed_run(&token, "cancelled"))
@@ -341,7 +362,7 @@ async fn a_queue_timeout_reports_an_unavailable_runner() {
             Ok(run)
         }
     });
-    api.expect_list_jobs().returning(|_| {
+    captured.api.expect_list_jobs().returning(|_| {
         Ok(vec![Job {
             name: "release / metadata".to_owned(),
             status: Some("queued".to_owned()),
@@ -349,7 +370,7 @@ async fn a_queue_timeout_reports_an_unavailable_runner() {
         }])
     });
 
-    let outcome = run(&config(), &api).await;
+    let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::RunnerUnavailable);
     assert_eq!(outcome.report.cleanup, vec!["cancelled".to_owned()]);

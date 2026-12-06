@@ -223,6 +223,15 @@ pub(crate) enum GitHubError {
         /// The request path.
         path: String,
     },
+    /// A comment listing exceeded the page cap and cannot be trusted as
+    /// complete.
+    #[error("comment listing for #{number} exceeded {pages} pages")]
+    TooManyComments {
+        /// The pull request number.
+        number: u64,
+        /// The page cap.
+        pages: u32,
+    },
 }
 
 #[cfg(test)]

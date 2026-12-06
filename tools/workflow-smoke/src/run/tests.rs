@@ -348,6 +348,34 @@ async fn a_completed_job_does_not_hide_a_queued_runner_fault() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_queued_job_times_out_while_another_runs() {
+    let mut api = MockGitHubApi::new();
+    api.expect_get_run()
+        .returning(|_| Ok(run("in_progress", None, "Release Dry Run [smoke-token]")));
+    api.expect_list_jobs().returning(|_| {
+        Ok(vec![
+            Job {
+                name: "metadata".to_owned(),
+                status: Some("in_progress".to_owned()),
+                runner_name: Some("runner-1".to_owned()),
+                ..Job::default()
+            },
+            Job {
+                name: "build".to_owned(),
+                status: Some("queued".to_owned()),
+                ..Job::default()
+            },
+        ])
+    });
+
+    let outcome = poll_loop(&api, 7, budget(20, 60))
+        .await
+        .expect("polling succeeds");
+
+    assert!(matches!(outcome, PollOutcome::QueueTimeout(_)));
+}
+
+#[tokio::test(start_paused = true)]
 async fn runner_wait_starts_when_the_first_job_queues() {
     let mut api = MockGitHubApi::new();
     api.expect_get_run()
@@ -387,6 +415,19 @@ async fn runner_wait_starts_when_the_first_job_queues() {
 
     assert!(matches!(outcome, PollOutcome::QueueTimeout(_)));
     assert_eq!(calls.load(Ordering::SeqCst), 6);
+}
+
+#[tokio::test]
+async fn a_completed_run_is_terminal_for_cleanup() {
+    let mut api = MockGitHubApi::new();
+    api.expect_cancel_run().returning(|_| Ok(()));
+    api.expect_get_run()
+        .returning(|_| Ok(run("completed", Some("success"), "unrelated")));
+
+    let cleanup = cancel_run(&api, 7, Duration::from_secs(10)).await;
+
+    assert_eq!(cleanup, Cleanup::Completed("success".to_owned()));
+    assert!(cleanup.is_terminal());
 }
 
 #[tokio::test(start_paused = true)]
@@ -463,6 +504,36 @@ async fn a_timeout_cancels_only_the_owned_run() {
 
     assert!(matches!(outcome, PollOutcome::QueueTimeout(_)));
     assert_eq!(cleanup, Some(Cleanup::Cancelled));
+}
+
+#[tokio::test]
+async fn interruption_survives_a_failed_final_observation() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut api = MockGitHubApi::new();
+    api.expect_cancel_run().returning(|_| Ok(()));
+    let counter = Arc::clone(&calls);
+    api.expect_get_run().returning(move |_| {
+        let call = counter.fetch_add(1, Ordering::SeqCst);
+        match call {
+            0 => Ok(run("queued", None, "unrelated")),
+            1 => Err(GitHubError::Transport(
+                "final observation failed".to_owned(),
+            )),
+            _ => Ok(run("completed", Some("cancelled"), "unrelated")),
+        }
+    });
+    api.expect_list_jobs().returning(|_| Ok(vec![queued_job()]));
+    let mut owned = OwnedRun::new(&api, 7, None, budget(20, 60));
+
+    let outcome = owned
+        .poll_with(async { Ok(()) })
+        .await
+        .expect("an interruption is not an API error");
+
+    assert!(matches!(outcome, PollOutcome::Interrupted(_)));
+    assert!(owned.is_interrupted());
+    assert!(owned.interruption_note().is_some());
+    assert_eq!(owned.cleanup(), Some(&Cleanup::Cancelled));
 }
 
 #[tokio::test(start_paused = true)]

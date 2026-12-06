@@ -303,10 +303,13 @@ impl GitHubApi for OctocrabGitHub {
             let count = batch.len();
             comments.append(&mut batch);
             if count < PAGE_SIZE {
-                break;
+                return Ok(comments);
             }
         }
-        Ok(comments)
+        Err(GitHubError::TooManyComments {
+            number,
+            pages: MAX_COMMENT_PAGES,
+        })
     }
 
     async fn delete_issue_comment(&self, comment_id: u64) -> Result<(), GitHubError> {

@@ -170,25 +170,26 @@ pub(crate) fn verify(
     jobs: &[Job],
     prefix: Option<&str>,
 ) -> Result<RunnerVerification, RunnerError> {
-    let declared_sets: Vec<BTreeSet<String>> = declared
-        .jobs
-        .iter()
-        .map(|job| job.labels.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let declared_sets = declared_sets(declared);
     let mut verification = RunnerVerification::default();
     for job in jobs {
         if job.is_skipped() {
             verification.skipped.push(job.name.clone());
             continue;
         }
-        let labels: BTreeSet<String> = job.labels.iter().cloned().collect();
-        if !declared_sets.contains(&labels) {
+        let Some(declaration) = declaration_for(declared, &job.name) else {
             return Err(RunnerError::UndeclaredLabels {
                 job: job.name.clone(),
                 labels: job.labels.clone(),
                 declared: render_sets(&declared_sets),
+            });
+        };
+        let labels: BTreeSet<String> = job.labels.iter().cloned().collect();
+        if labels != declaration.labels {
+            return Err(RunnerError::UndeclaredLabels {
+                job: job.name.clone(),
+                labels: job.labels.clone(),
+                declared: render_sets(std::slice::from_ref(&declaration.labels)),
             });
         }
         let runner_name = job
@@ -207,6 +208,39 @@ pub(crate) fn verify(
         });
     }
     Ok(verification)
+}
+
+fn declared_sets(declared: &DeclaredWorkflow) -> Vec<BTreeSet<String>> {
+    declared
+        .jobs
+        .iter()
+        .map(|job| job.labels.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn declaration_for<'a>(declared: &'a DeclaredWorkflow, name: &str) -> Option<&'a DeclaredJob> {
+    let mut exact = declared.jobs.iter().filter(|job| job.name == name);
+    match (exact.next(), exact.next()) {
+        (Some(job), None) => return Some(job),
+        (Some(_), Some(_)) => return None,
+        (None, _) => {}
+    }
+    let mut templated = declared
+        .jobs
+        .iter()
+        .filter(|job| template_prefix(&job.name).is_some_and(|prefix| name.starts_with(prefix)));
+    match (templated.next(), templated.next()) {
+        (Some(job), None) => Some(job),
+        _ => None,
+    }
+}
+
+fn template_prefix(name: &str) -> Option<&str> {
+    name.split_once("${{")
+        .map(|(prefix, _)| prefix.trim_end())
+        .filter(|prefix| !prefix.is_empty())
 }
 
 fn check_prefix(
@@ -233,7 +267,7 @@ fn check_prefix(
     }
 }
 
-fn render_sets(sets: &[BTreeSet<String>]) -> Vec<String> {
+fn render_sets(sets: &[std::collections::BTreeSet<String>]) -> Vec<String> {
     sets.iter()
         .map(|labels| labels.iter().cloned().collect::<Vec<_>>().join(","))
         .collect()

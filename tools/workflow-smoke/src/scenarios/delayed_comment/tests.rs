@@ -573,6 +573,74 @@ async fn comment_mode_cleans_up_after_a_queue_timeout() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn comment_mode_cleans_up_after_terminal_completion() {
+    let store = Arc::new(Mutex::new(String::new()));
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let deleted = Arc::new(AtomicBool::new(false));
+    let mut api = MockGitHubApi::new();
+    api.expect_get_pull_request().returning(|_| {
+        Ok(PullRequest {
+            number: 167,
+            state: "open".to_owned(),
+            labels: vec!["workflow-smoke".to_owned()],
+        })
+    });
+    capture_token(&mut api, Arc::clone(&store));
+    let flag = Arc::clone(&cancelled);
+    api.expect_cancel_run().with(eq(7)).returning(move |_| {
+        flag.store(true, Ordering::SeqCst);
+        Ok(())
+    });
+    let flag = Arc::clone(&cancelled);
+    let get_store = Arc::clone(&store);
+    api.expect_get_run().returning(move |_| {
+        let token = get_store.lock().expect("token store lock").clone();
+        if flag.load(Ordering::SeqCst) {
+            Ok(completed_run(&token, "success"))
+        } else {
+            let mut run = completed_run(&token, "success");
+            run.status = Some("queued".to_owned());
+            run.conclusion = None;
+            Ok(run)
+        }
+    });
+    api.expect_list_jobs().returning(|_| {
+        Ok(vec![Job {
+            name: "delayed-comment".to_owned(),
+            status: Some("queued".to_owned()),
+            ..Job::default()
+        }])
+    });
+    let comments_store = Arc::clone(&store);
+    let comments_deleted = Arc::clone(&deleted);
+    api.expect_list_issue_comments().returning(move |_, _| {
+        if comments_deleted.load(Ordering::SeqCst) {
+            return Ok(Vec::new());
+        }
+        let token = comments_store.lock().expect("token store lock").clone();
+        Ok(vec![token_comment(5, &token)])
+    });
+    let delete_flag = Arc::clone(&deleted);
+    api.expect_delete_issue_comment()
+        .with(eq(5))
+        .returning(move |_| {
+            delete_flag.store(true, Ordering::SeqCst);
+            Ok(())
+        });
+
+    let outcome = run(&config(1, true), &api).await;
+
+    assert_eq!(outcome.status, ExitStatus::RunnerUnavailable);
+    assert_eq!(
+        outcome.report.cleanup,
+        vec![
+            "run completed with conclusion success".to_owned(),
+            "deleted comment 5".to_owned()
+        ]
+    );
+}
+
 #[tokio::test]
 async fn comment_mode_cleans_up_after_a_polling_error() {
     let store = Arc::new(Mutex::new(String::new()));
