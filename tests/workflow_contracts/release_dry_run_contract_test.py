@@ -106,22 +106,24 @@ def _normalized(expression: typ.Any) -> str:
 
 
 def test_the_release_workflow_vetoes_publishing_on_a_dry_run() -> None:
-    """Refuse publication independently of the should-publish output."""
+    """Refuse publication through both the input and the metadata output."""
     condition = _normalized(_document(RELEASE)["jobs"]["release"]["if"])
     assert condition == (
-        "${{ fromJSON(needs.metadata.outputs.should_publish) && "
+        "${{ !inputs['dry-run'] && "
+        "fromJSON(needs.metadata.outputs.should_publish) && "
         "!fromJSON(needs.metadata.outputs.dry_run) }}"
     ), condition
 
 
 def test_the_release_workflow_vetoes_artefact_upload_on_a_dry_run() -> None:
-    """Refuse artefact upload independently of the mode outputs."""
+    """Refuse upload through both the input and the metadata output."""
     steps = _document(RELEASE)["jobs"]["build-packages"]["steps"]
     upload = [step for step in steps if step.get("name") == "Upload artefacts"]
     assert len(upload) == 1
     condition = _normalized(upload[0]["if"])
     assert condition == (
-        "${{ !fromJSON(needs.metadata.outputs.dry_run) && "
+        "${{ !inputs['dry-run'] && "
+        "!fromJSON(needs.metadata.outputs.dry_run) && "
         "(fromJSON(needs.metadata.outputs.should_upload_workflow_artifacts) || "
         "fromJSON(needs.metadata.outputs.should_publish)) }}"
     ), condition

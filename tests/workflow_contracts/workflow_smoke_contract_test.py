@@ -3,7 +3,8 @@
 The workflow exists to run ``make smoke-workflows`` against the repository it
 lives in. It must never run on a pull request or a schedule, it must carry only
 the three permissions the harness needs, and its only secret is the workflow's
-own ``GITHUB_TOKEN``.
+own ``GITHUB_TOKEN``. Operator inputs reach the harness only through inherited
+step environment, never through ``GITHUB_ENV`` or Make recipe text.
 
 Run via ``make test-workflow-contracts``.
 """
@@ -20,6 +21,7 @@ import yaml
 REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOW = REPOSITORY_ROOT / ".github" / "workflows" / "workflow-smoke.yml"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+INPUT_INTERPOLATION = re.compile(r"\$\{\{[^}]*\binputs\.")
 EXPECTED_PERMISSIONS = {
     "actions": "write",
     "contents": "read",
@@ -115,16 +117,39 @@ def test_the_concurrency_group_does_not_cancel_a_live_run() -> None:
 
 
 def test_the_live_opt_in_and_repository_are_set() -> None:
-    """Make the harness's own gates explicit in the workflow."""
+    """Take the live opt-in from the job and the repository from GitHub."""
     env = _job(_document())["env"]
     assert env["COMENQ_SMOKE_LIVE"] == "1"
-    assert "--repo $SMOKE_REPO" in _run_text()
+    assert env["COMENQ_SMOKE_REPO"] == "${{ github.repository }}"
+
+
+def test_no_input_is_written_to_the_environment_file() -> None:
+    """Refuse overwriting GITHUB_ENV with operator-controlled text."""
+    assert "GITHUB_ENV" not in _run_text()
+
+
+def test_no_input_is_interpolated_into_a_run_block() -> None:
+    """Refuse turning an input into shell text."""
+    offenders = [
+        step.get("name")
+        for step in _job(_document())["steps"]
+        if INPUT_INTERPOLATION.search(str(step.get("run", "")))
+    ]
+    assert not offenders, f"inputs interpolated into run blocks: {offenders}"
+
+
+def test_optional_inputs_are_validated_before_the_harness_starts() -> None:
+    """Reject an unsafe PR number or label prefix before dispatching."""
+    run = _run_text()
+    assert "smoke_pr_number must be empty or a positive whole number" in run
+    assert "expected_label_prefix may contain only" in run
 
 
 def test_the_harness_runs_through_the_make_target() -> None:
     """Keep the live command behind the documented opt-in target."""
     run = _run_text()
     assert "make smoke-workflows" in run
+    assert "SMOKE_ARGS" not in run
     assert "cargo run" not in run
 
 

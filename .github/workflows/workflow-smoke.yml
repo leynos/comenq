@@ -37,7 +37,7 @@ on:
         type: boolean
         default: false
       expected_label_prefix:
-        description: 'Require every runner label to carry this prefix'
+        description: 'Require at least one runner label to carry this prefix'
         required: false
         type: string
         default: ''
@@ -60,7 +60,8 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     # Above both default whole-run timeouts plus their queue budgets, so the
-    # harness always reports its own failure before GitHub cancels the job.
+    # harness normally reports before GitHub cancels the job. API waits are
+    # bounded by the harness budgets but are not a hard wall-clock guarantee.
     timeout-minutes: 180
     permissions:
       actions: write # dispatch workflows and cancel the runs this job owns
@@ -68,15 +69,17 @@ jobs:
       pull-requests: write # comment mode posts and deletes one comment
     env:
       COMENQ_SMOKE_LIVE: '1'
+      COMENQ_SMOKE_REPO: ${{ github.repository }}
       COMENQ_SMOKE_SCENARIO: ${{ inputs.scenarios }}
       COMENQ_SMOKE_REF: ${{ inputs.ref }}
+      COMENQ_SMOKE_PR_NUMBER: ${{ inputs.smoke_pr_number }}
       COMENQ_SMOKE_DELAY_MINUTES: ${{ inputs.delay_minutes }}
       COMENQ_SMOKE_COMMENT_MODE: ${{ inputs.comment_mode }}
+      COMENQ_SMOKE_EXPECTED_LABEL_PREFIX: ${{ inputs.expected_label_prefix }}
       COMENQ_SMOKE_QUEUE_TIMEOUT_MINUTES: ${{ inputs.queue_timeout_minutes }}
       COMENQ_SMOKE_RUN_TIMEOUT_MINUTES: ${{ inputs.run_timeout_minutes }}
       COMENQ_SMOKE_POLL_INTERVAL_SECONDS: '10'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      SMOKE_REPO: ${{ github.repository }}
     steps:
       - name: Check out the dispatched ref
         uses: actions/checkout@v7
@@ -86,19 +89,23 @@ jobs:
         uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
           install-mold: 'true'
-      - name: Publish optional inputs
+      - name: Validate the operator inputs
         shell: bash
         env:
           SMOKE_PR_NUMBER: ${{ inputs.smoke_pr_number }}
           EXPECTED_LABEL_PREFIX: ${{ inputs.expected_label_prefix }}
         run: |
           set -euo pipefail
-          if [[ -n "$SMOKE_PR_NUMBER" ]]; then
-            echo "COMENQ_SMOKE_PR_NUMBER=$SMOKE_PR_NUMBER" >> "$GITHUB_ENV"
+          if [[ -n "$SMOKE_PR_NUMBER" && ! "$SMOKE_PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::smoke_pr_number must be empty or a positive whole number."
+            exit 1
           fi
-          if [[ -n "$EXPECTED_LABEL_PREFIX" ]]; then
-            echo "COMENQ_SMOKE_EXPECTED_LABEL_PREFIX=$EXPECTED_LABEL_PREFIX" \
-              >> "$GITHUB_ENV"
+          if [[ -n "$EXPECTED_LABEL_PREFIX" \
+            && ! "$EXPECTED_LABEL_PREFIX" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::expected_label_prefix may contain only letters, digits, '.', '_' or '-'."
+            exit 1
           fi
+      # Inputs reach the harness only as inherited step environment. Nothing
+      # is written to GITHUB_ENV and nothing is interpolated into a recipe.
       - name: Run the live smoke harness
-        run: make smoke-workflows SMOKE_ARGS="--repo $SMOKE_REPO"
+        run: make smoke-workflows
