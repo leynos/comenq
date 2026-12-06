@@ -33,16 +33,16 @@ async fn verification_reads_the_comment_without_deleting_it() {
         jobs: vec![job("success", 1)],
     };
     let mut report = empty_report();
+    let config = config(1, true);
+    let deps = deps(&api);
+    let harness = super::Harness {
+        config: &config,
+        deps: &deps,
+    };
 
-    let comment = verify_completed_run(
-        &config(1, true),
-        &crate::scenarios::FsWorkflowSource,
-        &check,
-        &observation,
-        &mut report,
-    )
-    .await
-    .expect("verification finds the comment");
+    let comment = verify_completed_run(&harness, &check, &observation, &mut report)
+        .await
+        .expect("verification finds the comment");
 
     assert_eq!(comment, Some(5));
     assert!(report.cleanup.is_empty(), "verification must not delete");

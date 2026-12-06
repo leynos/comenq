@@ -11,7 +11,7 @@ use chrono::{TimeZone, Utc};
 use http::{HeaderMap, HeaderValue};
 use proptest::prelude::*;
 
-use super::request::{is_rate_limited, rate_limit_wait, retry_after_delay};
+use super::request::{RawResponse, is_rate_limited, rate_limit_wait, retry_after_delay};
 
 const FALLBACK: Duration = Duration::from_secs(60);
 
@@ -56,8 +56,18 @@ proptest! {
                 .expect("a digit string is a valid header value");
             headers.insert("x-ratelimit-reset", header);
         }
-        let retry_after = retry_after_delay(&headers);
-        let expected = if is_rate_limited(status, retry_after, remaining.as_deref(), body) {
+        let response = RawResponse {
+            status,
+            headers,
+            body: body.to_owned(),
+        };
+        let retry_after = retry_after_delay(&response.headers);
+        let expected = if is_rate_limited(
+            response.status,
+            retry_after,
+            remaining.as_deref(),
+            &response.body,
+        ) {
             let reset_wait = (remaining.as_deref() == Some("0")).then(|| {
                 Duration::from_secs(
                     u64::try_from(reset_offset.max(0))
@@ -68,9 +78,6 @@ proptest! {
         } else {
             None
         };
-        prop_assert_eq!(
-            rate_limit_wait(status, &headers, body, now, FALLBACK),
-            expected
-        );
+        prop_assert_eq!(rate_limit_wait(&response, now, FALLBACK), expected);
     }
 }

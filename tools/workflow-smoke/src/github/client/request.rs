@@ -115,22 +115,27 @@ pub(super) fn is_rate_limited(
 /// wins. The reset is used only when the remaining count is exhausted. With
 /// neither header present, the caller's fallback applies.
 pub(super) fn rate_limit_wait(
-    status: u16,
-    headers: &http::HeaderMap,
-    body: &str,
+    response: &RawResponse,
     now: DateTime<Utc>,
     fallback: Duration,
 ) -> Option<Duration> {
-    let retry_after = retry_after_delay(headers);
-    let remaining = headers
+    let retry_after = retry_after_delay(&response.headers);
+    let remaining = response
+        .headers
         .get("x-ratelimit-remaining")
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    if !is_rate_limited(status, retry_after, remaining.as_deref(), body) {
+    if !is_rate_limited(
+        response.status,
+        retry_after,
+        remaining.as_deref(),
+        &response.body,
+    ) {
         return None;
     }
     let reset_wait = if remaining.as_deref() == Some("0") {
-        headers
+        response
+            .headers
             .get("x-ratelimit-reset")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| parse_reset_delay(value, now))

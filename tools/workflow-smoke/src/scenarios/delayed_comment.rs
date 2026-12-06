@@ -35,8 +35,16 @@ const SCENARIO: &str = "delayed-comment";
 /// The fixed prefix of the smoke comment body.
 const MESSAGE_PREFIX: &str = "workflow-smoke validation token:";
 
+/// The scenario's configuration and injected dependencies.
+struct Harness<'a> {
+    /// The validated configuration.
+    config: &'a Config,
+    /// The injected API, workflow source, token, and dispatch time.
+    deps: &'a ScenarioDeps<'a>,
+}
+
 /// Run the delayed-comment scenario.
-pub(crate) async fn run<'a>(config: &Config, deps: &'a ScenarioDeps<'a>) -> ScenarioOutcome {
+pub(crate) async fn run<'a>(config: &'a Config, deps: &'a ScenarioDeps<'a>) -> ScenarioOutcome {
     let Some(pr_number) = config.pr_number else {
         return support::failure_without_run(
             &support::ScenarioContext {
@@ -46,6 +54,7 @@ pub(crate) async fn run<'a>(config: &Config, deps: &'a ScenarioDeps<'a>) -> Scen
             "no pull request was configured".to_owned(),
         );
     };
+    let harness = Harness { config, deps };
     let check = CommentCheck {
         api: deps.api,
         pr_number,
@@ -56,11 +65,11 @@ pub(crate) async fn run<'a>(config: &Config, deps: &'a ScenarioDeps<'a>) -> Scen
     if let Some(refusal) = refuse_precondition(&check).await {
         return refusal;
     }
-    let (owned, outcome) = match dispatch_and_poll(config, deps, &check).await {
+    let (owned, outcome) = match dispatch_and_poll(&harness, &check).await {
         Ok(result) => result,
         Err(failure) => return *failure,
     };
-    finish(config, deps, &check, owned, outcome).await
+    finish(&harness, &check, owned, outcome).await
 }
 
 /// Refuse comment mode early when the pull request is closed or unlabelled.
@@ -80,25 +89,24 @@ async fn refuse_precondition(check: &CommentCheck<'_>) -> Option<ScenarioOutcome
 
 /// Dispatch the workflow and follow the run the harness owns.
 async fn dispatch_and_poll<'a>(
-    config: &Config,
-    deps: &'a ScenarioDeps<'a>,
+    harness: &Harness<'a>,
     check: &CommentCheck<'a>,
 ) -> Result<(run::OwnedRun<'a>, PollOutcome), Box<ScenarioOutcome>> {
     let inputs = json!({
         "pr_number": check.pr_number.to_string(),
-        "delay_minutes": config.delay_minutes.to_string(),
+        "delay_minutes": harness.config.delay_minutes.to_string(),
         "message": format!("{MESSAGE_PREFIX} {}", check.token),
         "dry_run": check.dry_run.to_string(),
         "correlation_id": check.token,
     });
     let spec = run::DispatchSpec {
         workflow: WORKFLOW,
-        git_ref: &config.git_ref,
+        git_ref: &harness.config.git_ref,
         token: check.token,
-        budget: poll_budget(config),
+        budget: poll_budget(harness.config),
     };
     let context = context_for(check);
-    let mut owned = match run::dispatch(check.api, spec, inputs, deps.dispatched_at).await {
+    let mut owned = match run::dispatch(check.api, spec, inputs, harness.deps.dispatched_at).await {
         Ok(owned) => owned,
         Err(error) => {
             return Err(Box::new(support::failure_without_run(
@@ -121,8 +129,7 @@ async fn dispatch_and_poll<'a>(
 
 /// Turn a finished poll into a verified pass or a typed failure.
 async fn finish<'a>(
-    config: &Config,
-    deps: &'a ScenarioDeps<'a>,
+    harness: &Harness<'a>,
     check: &CommentCheck<'a>,
     owned: run::OwnedRun<'a>,
     outcome: PollOutcome,
@@ -142,34 +149,32 @@ async fn finish<'a>(
             interrupted: owned.is_interrupted(),
         };
     }
-    finish_completed(config, deps, check, &observation, report).await
+    finish_completed(harness, check, &observation, report).await
 }
 
 /// Verify a completed run, remove its comment, and report the outcome.
 async fn finish_completed<'a>(
-    config: &Config,
-    deps: &'a ScenarioDeps<'a>,
+    harness: &Harness<'a>,
     check: &CommentCheck<'a>,
     observation: &run::Observation,
     mut report: ScenarioReport,
 ) -> ScenarioOutcome {
-    let comment =
-        match verify_completed_run(config, deps.workflows, check, observation, &mut report).await {
-            Ok(comment) => comment,
-            Err(detail) => {
-                // A dry run that left a comment is evidence of a workflow fault;
-                // leave it in place. Comment mode is responsible for its comment.
-                let detail = if check.dry_run {
-                    detail
-                } else {
-                    match cleanup_token_comment(check, &mut report).await {
-                        Ok(()) => detail,
-                        Err(cleanup) => format!("{detail}; cleanup also failed: {cleanup}"),
-                    }
-                };
-                return support::fail(report, detail);
-            }
-        };
+    let comment = match verify_completed_run(harness, check, observation, &mut report).await {
+        Ok(comment) => comment,
+        Err(detail) => {
+            // A dry run that left a comment is evidence of a workflow fault;
+            // leave it in place. Comment mode is responsible for its comment.
+            let detail = if check.dry_run {
+                detail
+            } else {
+                match cleanup_token_comment(check, &mut report).await {
+                    Ok(()) => detail,
+                    Err(cleanup) => format!("{detail}; cleanup also failed: {cleanup}"),
+                }
+            };
+            return support::fail(report, detail);
+        }
+    };
     if let Some(comment_id) = comment
         && let Err(detail) = delete_verified_comment(check, comment_id, &mut report).await
     {

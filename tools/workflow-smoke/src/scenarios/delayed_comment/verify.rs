@@ -8,14 +8,13 @@
 use chrono::{DateTime, Utc};
 
 use crate::{
-    config::Config,
     github::{GitHubApi, IssueComment, Step},
     report::ScenarioReport,
     run::{Cleanup, Observation},
-    runners::{self, DeclaredWorkflow, WorkflowSource},
+    runners::{self, DeclaredWorkflow},
 };
 
-use super::{CommentCheck, WORKFLOW, support};
+use super::{CommentCheck, Harness, WORKFLOW, support};
 
 /// The step that performs the wait.
 const WAIT_STEP: &str = "Validate inputs and wait";
@@ -51,14 +50,13 @@ pub(super) async fn cleanup_after_cancel(
 /// Returns a description of the first assertion that failed or of a GitHub
 /// API error.
 pub(super) async fn verify_completed_run(
-    config: &Config,
-    workflows: &dyn WorkflowSource,
+    harness: &Harness<'_>,
     check: &CommentCheck<'_>,
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<Option<u64>, String> {
     if check.dry_run {
-        validate_run(config, workflows, observation, report)?;
+        validate_run(harness, observation, report)?;
         check_step_conclusion(observation, COMMENT_STEP, "skipped")?;
         assert_no_token_comment(check.api, check.pr_number, check.token, check.dispatched_at)
             .await?;
@@ -67,7 +65,7 @@ pub(super) async fn verify_completed_run(
             .push("dry run: the comment step was skipped".to_owned());
         return Ok(None);
     }
-    validate_run(config, workflows, observation, report)?;
+    validate_run(harness, observation, report)?;
     check_step_conclusion(observation, COMMENT_STEP, "success")?;
     required_token_comment(check).await.map(Some)
 }
@@ -112,16 +110,15 @@ pub(super) async fn cleanup_token_comment(
 }
 
 fn validate_run(
-    config: &Config,
-    workflows: &dyn WorkflowSource,
+    harness: &Harness<'_>,
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
     if observation.conclusion() != "success" {
         return Err(format!("the run concluded {}", observation.conclusion()));
     }
-    verify_runners(config, workflows, observation, report)?;
-    check_wait(observation, config.delay_minutes)
+    verify_runners(harness, observation, report)?;
+    check_wait(observation, harness.config.delay_minutes)
 }
 
 /// Return the identifier of the one token-bearing comment posted by the
@@ -177,13 +174,13 @@ async fn ensure_no_token_comment(check: &CommentCheck<'_>) -> Result<(), String>
 }
 
 fn verify_runners(
-    config: &Config,
-    workflows: &dyn WorkflowSource,
+    harness: &Harness<'_>,
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
+    let config = harness.config;
     let declared = DeclaredWorkflow::load(
-        workflows,
+        harness.deps.workflows,
         &support::repo_root(config),
         &support::workflow_path(config, WORKFLOW),
     )

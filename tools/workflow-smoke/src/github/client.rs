@@ -179,13 +179,7 @@ impl OctocrabGitHub {
 
     /// Return the wait a rate-limited response asks for, if it is one.
     fn retry_wait(&self, response: &RawResponse) -> Option<Duration> {
-        request::rate_limit_wait(
-            response.status,
-            &response.headers,
-            &response.body,
-            Utc::now(),
-            self.secondary_limit_wait,
-        )
+        request::rate_limit_wait(response, Utc::now(), self.secondary_limit_wait)
     }
 }
 
