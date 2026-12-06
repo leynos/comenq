@@ -1,9 +1,10 @@
 //! Command-line configuration and the live-run opt-in gate.
 //!
-//! Every value has a flag with an environment fallback, except `--repo`: the
-//! repository must be named explicitly so a stray environment variable cannot
-//! point a live dispatch at another repository. The binary refuses to run
-//! unless `COMENQ_SMOKE_LIVE=1` is also set.
+//! Every value has a flag with an environment fallback. The repository must
+//! still be named explicitly, either with `--repo` or with
+//! `COMENQ_SMOKE_REPO`, so an unrelated variable cannot silently select a
+//! repository. The binary refuses to run unless `COMENQ_SMOKE_LIVE=1` is also
+//! set.
 
 use std::{env, path::PathBuf, time::Duration};
 
@@ -17,6 +18,8 @@ pub(crate) const MAX_DELAY_MINUTES: u32 = 340;
 pub(crate) const HOST_JOB_TIMEOUT_MINUTES: u64 = 180;
 /// Headroom left for dispatch, correlation, and reporting inside that job.
 const HOST_JOB_MARGIN_MINUTES: u64 = 20;
+/// Time reserved inside a run budget for setup and the comment step.
+const SETUP_MARGIN_MINUTES: u64 = 10;
 
 /// The scenario sets a run may select.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -37,7 +40,7 @@ pub(crate) enum ScenarioSelection {
 )]
 struct Cli {
     /// The repository to dispatch against, in `owner/name` form.
-    #[arg(long, value_name = "OWNER/NAME")]
+    #[arg(long, value_name = "OWNER/NAME", env = "COMENQ_SMOKE_REPO")]
     repo: Option<String>,
 
     /// The scenario set to run.
@@ -197,6 +200,7 @@ impl Config {
         if cli.queue_timeout_minutes == 0 || cli.run_timeout_minutes == 0 {
             return Err(ConfigError::ZeroTimeout);
         }
+        validate_delay_budget(cli)?;
         validate_budget(cli)?;
         if !cli.workflow_dir.is_dir() {
             return Err(ConfigError::WorkflowDirMissing(cli.workflow_dir.clone()));
@@ -236,6 +240,29 @@ impl Config {
             ScenarioSelection::All | ScenarioSelection::ReleaseDryRun
         )
     }
+}
+
+/// Refuse a requested wait that cannot finish inside the whole-run budget.
+///
+/// The wait plus a fixed setup margin must fit in the run timeout; otherwise
+/// the harness would report a run timeout for a configuration it accepted.
+fn validate_delay_budget(cli: &Cli) -> Result<(), ConfigError> {
+    let max_delay = maximum_delay_minutes(cli.run_timeout_minutes);
+    if cli.delay_minutes > max_delay {
+        return Err(ConfigError::DelayExceedsRunTimeout {
+            requested: cli.delay_minutes,
+            max: max_delay,
+            run_timeout_minutes: cli.run_timeout_minutes,
+        });
+    }
+    Ok(())
+}
+
+/// The largest wait that fits inside `run_timeout_minutes` with headroom for
+/// dispatch, setup, and the comment step.
+pub(crate) fn maximum_delay_minutes(run_timeout_minutes: u64) -> u32 {
+    let usable = run_timeout_minutes.saturating_sub(SETUP_MARGIN_MINUTES);
+    u32::try_from(usable.min(u64::from(MAX_DELAY_MINUTES))).unwrap_or(MAX_DELAY_MINUTES)
 }
 
 fn validate_budget(cli: &Cli) -> Result<(), ConfigError> {
@@ -283,7 +310,10 @@ pub(crate) enum ConfigError {
     #[error("invalid repository: {0}")]
     InvalidRepo(#[from] comenq::RepoSlugParseError),
     /// No GitHub token was available.
-    #[error("set GH_TOKEN or GITHUB_TOKEN to a token with Actions write access")]
+    #[error(
+        "set GH_TOKEN or GITHUB_TOKEN to a token with Actions read and write, \
+         Contents read, and Pull requests read (write for comment mode)"
+    )]
     MissingToken,
     /// The requested delay is above the workflow's cap.
     #[error("delay {requested} minutes exceeds the workflow maximum of {max}")]
@@ -292,6 +322,20 @@ pub(crate) enum ConfigError {
         requested: u32,
         /// The largest accepted delay.
         max: u32,
+    },
+    /// The requested delay cannot finish inside the whole-run budget.
+    #[error(
+        "delay {requested} minutes cannot finish inside the {run_timeout_minutes}-minute \
+         run budget; the maximum for this budget is {max} minutes, because ten \
+         minutes are reserved for setup"
+    )]
+    DelayExceedsRunTimeout {
+        /// The requested delay.
+        requested: u32,
+        /// The largest delay this budget can accept.
+        max: u32,
+        /// The configured whole-run budget.
+        run_timeout_minutes: u64,
     },
     /// The poll interval is zero.
     #[error("the poll interval must be at least one second")]

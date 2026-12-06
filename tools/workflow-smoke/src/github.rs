@@ -136,6 +136,26 @@ pub(crate) struct CommentUser {
     pub(crate) login: String,
 }
 
+/// A GitHub release as the harness needs it.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct Release {
+    /// The release identifier.
+    pub(crate) id: u64,
+    /// Whether the release is a draft.
+    #[serde(default)]
+    pub(crate) draft: bool,
+    /// The release's assets.
+    #[serde(default)]
+    pub(crate) assets: Vec<ReleaseAsset>,
+}
+
+/// One asset attached to a release.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct ReleaseAsset {
+    /// The asset identifier.
+    pub(crate) id: u64,
+}
+
 /// The filters for a workflow-run listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RunFilter {
@@ -170,6 +190,8 @@ pub(crate) trait GitHubApi: Send + Sync {
     async fn list_jobs(&self, run_id: u64) -> Result<Vec<Job>, GitHubError>;
     /// List the artefacts of a run.
     async fn list_artifacts(&self, run_id: u64) -> Result<Vec<Artifact>, GitHubError>;
+    /// List every release visible to the token, with its assets.
+    async fn list_releases(&self) -> Result<Vec<Release>, GitHubError>;
     /// Cancel a run.
     async fn cancel_run(&self, run_id: u64) -> Result<(), GitHubError>;
     /// Read a pull request.
@@ -239,6 +261,27 @@ pub(crate) enum GitHubError {
         number: u64,
         /// The page cap.
         pages: u32,
+    },
+    /// A listing exceeded the page cap and cannot be trusted as complete.
+    #[error("{path} exceeded {pages} pages, so the listing is incomplete")]
+    TooManyPages {
+        /// The request path.
+        path: String,
+        /// The page cap.
+        pages: u32,
+    },
+    /// A paginated listing did not return the count GitHub advertised.
+    #[error(
+        "{path} returned {collected} items but GitHub reported {total}; \
+         the listing is incomplete"
+    )]
+    IncompleteListing {
+        /// The request path.
+        path: String,
+        /// The number of items collected.
+        collected: u64,
+        /// The total GitHub advertised.
+        total: u64,
     },
 }
 

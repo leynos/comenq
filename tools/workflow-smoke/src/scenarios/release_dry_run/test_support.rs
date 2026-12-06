@@ -37,6 +37,11 @@ pub(super) fn captured() -> Captured {
     Captured { api, store }
 }
 
+/// Expect a release listing that is always empty.
+pub(super) fn expect_no_releases(api: &mut MockGitHubApi) {
+    api.expect_list_releases().returning(|| Ok(Vec::new()));
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()

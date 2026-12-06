@@ -14,12 +14,12 @@ mod request;
 
 use request::{
     ArtifactList, DispatchDetails, JobList, Method, PullRequestResponse, RawResponse, RunList,
-    encode, parse_json,
+    encode, ensure_complete, is_last_page, parse_json,
 };
 
 use super::{
-    Artifact, DispatchOutcome, GitHubApi, GitHubError, IssueComment, Job, PullRequest, RunFilter,
-    WorkflowRun,
+    Artifact, DispatchOutcome, GitHubApi, GitHubError, IssueComment, Job, PullRequest, Release,
+    RunFilter, WorkflowRun,
 };
 
 /// The API version every request asks for.
@@ -36,6 +36,13 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const PAGE_SIZE: usize = 100;
 /// The largest number of comment pages a single read follows.
 const MAX_COMMENT_PAGES: u32 = 10;
+/// The largest number of pages a run, job, or artefact listing follows.
+const MAX_LIST_PAGES: u32 = 10;
+
+/// The length of a listing collected so far, as GitHub's count type.
+fn len_as_u64<T>(items: &[T]) -> u64 {
+    u64::try_from(items.len()).unwrap_or(u64::MAX)
+}
 
 /// The real adapter over `octocrab`.
 pub(crate) struct OctocrabGitHub {
@@ -227,7 +234,7 @@ impl GitHubApi for OctocrabGitHub {
             ">={}",
             created_at.to_rfc3339_opts(SecondsFormat::Secs, true)
         );
-        let path = format!(
+        let base = format!(
             "/repos/{}/{}/actions/workflows/{}/runs?event={}&branch={}&created={}&per_page={PAGE_SIZE}",
             self.owner,
             self.repo,
@@ -236,26 +243,86 @@ impl GitHubApi for OctocrabGitHub {
             encode(&filter.branch),
             encode(&created)
         );
-        let response: RunList = self.get_json(&path).await?;
-        Ok(response.workflow_runs)
+        let mut runs = Vec::new();
+        for page in 1..=MAX_LIST_PAGES {
+            let path = format!("{base}&page={page}");
+            let response: RunList = self.get_json(&path).await?;
+            let count = response.workflow_runs.len();
+            runs.extend(response.workflow_runs);
+            if is_last_page(len_as_u64(&runs), response.total_count, count) {
+                ensure_complete(&base, len_as_u64(&runs), response.total_count)?;
+                return Ok(runs);
+            }
+        }
+        Err(GitHubError::TooManyPages {
+            path: base,
+            pages: MAX_LIST_PAGES,
+        })
     }
 
     async fn list_jobs(&self, run_id: u64) -> Result<Vec<Job>, GitHubError> {
-        let path = format!(
+        let base = format!(
             "/repos/{}/{}/actions/runs/{run_id}/jobs?per_page={PAGE_SIZE}",
             self.owner, self.repo
         );
-        let response: JobList = self.get_json(&path).await?;
-        Ok(response.jobs)
+        let mut jobs = Vec::new();
+        for page in 1..=MAX_LIST_PAGES {
+            let path = format!("{base}&page={page}");
+            let response: JobList = self.get_json(&path).await?;
+            let count = response.jobs.len();
+            jobs.extend(response.jobs);
+            if is_last_page(len_as_u64(&jobs), response.total_count, count) {
+                ensure_complete(&base, len_as_u64(&jobs), response.total_count)?;
+                return Ok(jobs);
+            }
+        }
+        Err(GitHubError::TooManyPages {
+            path: base,
+            pages: MAX_LIST_PAGES,
+        })
     }
 
     async fn list_artifacts(&self, run_id: u64) -> Result<Vec<Artifact>, GitHubError> {
-        let path = format!(
+        let base = format!(
             "/repos/{}/{}/actions/runs/{run_id}/artifacts?per_page={PAGE_SIZE}",
             self.owner, self.repo
         );
-        let response: ArtifactList = self.get_json(&path).await?;
-        Ok(response.artifacts)
+        let mut artifacts = Vec::new();
+        for page in 1..=MAX_LIST_PAGES {
+            let path = format!("{base}&page={page}");
+            let response: ArtifactList = self.get_json(&path).await?;
+            let count = response.artifacts.len();
+            artifacts.extend(response.artifacts);
+            if is_last_page(len_as_u64(&artifacts), response.total_count, count) {
+                ensure_complete(&base, len_as_u64(&artifacts), response.total_count)?;
+                return Ok(artifacts);
+            }
+        }
+        Err(GitHubError::TooManyPages {
+            path: base,
+            pages: MAX_LIST_PAGES,
+        })
+    }
+
+    async fn list_releases(&self) -> Result<Vec<Release>, GitHubError> {
+        let base = format!(
+            "/repos/{}/{}/releases?per_page={PAGE_SIZE}",
+            self.owner, self.repo
+        );
+        let mut releases = Vec::new();
+        for page in 1..=MAX_LIST_PAGES {
+            let path = format!("{base}&page={page}");
+            let mut batch: Vec<Release> = self.get_json(&path).await?;
+            let count = batch.len();
+            releases.append(&mut batch);
+            if is_last_page(len_as_u64(&releases), None, count) {
+                return Ok(releases);
+            }
+        }
+        Err(GitHubError::TooManyPages {
+            path: base,
+            pages: MAX_LIST_PAGES,
+        })
     }
 
     async fn cancel_run(&self, run_id: u64) -> Result<(), GitHubError> {

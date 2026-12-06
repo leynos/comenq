@@ -1,16 +1,18 @@
 //! The release dry-run scenario: dispatch, verify the policy, and check for
-//! artefacts.
+//! releases and artefacts.
 //!
 //! A passing run has a successful metadata job, four successful matrix builds,
-//! a skipped publishing job, a successful policy assertion, and no workflow
-//! artefacts. An unexpected artefact is reported by identifier and left in
-//! place as evidence.
+//! a skipped publishing job, a successful policy assertion, no new release or
+//! asset, and no workflow artefacts. The release baseline is captured before
+//! dispatch and consulted after completion or a confirmed cancellation.
+//! Unexpected evidence is reported by identifier and left in place.
 
 use serde_json::json;
 
 use crate::{
     config::Config,
     github::{GitHubApi, Job},
+    release_baseline::ReleaseBaseline,
     report::{ExitStatus, ScenarioReport},
     run::{self, Observation, PollBudget, PollOutcome},
     runners::{self, DeclaredWorkflow, WorkflowSource},
@@ -30,14 +32,28 @@ const PUBLISH_JOB: &str = "release / Publish GitHub release";
 const POLICY_JOB: &str = "assert-dry-run-policy";
 /// The prefix of a matrix build job in the called workflow.
 const BUILD_PREFIX: &str = "release / Build ";
-/// The number of matrix builds the release workflow declares.
-const EXPECTED_BUILDS: usize = 4;
+/// The matrix builds the release workflow declares.
+const EXPECTED_BUILDS: [&str; 4] = [
+    "release / Build comenq for x86_64-unknown-linux-gnu",
+    "release / Build comenqd for x86_64-unknown-linux-gnu",
+    "release / Build comenq for aarch64-unknown-linux-gnu",
+    "release / Build comenqd for aarch64-unknown-linux-gnu",
+];
 
 /// Run the release dry-run scenario.
 pub(crate) async fn run<'a>(config: &Config, deps: &'a ScenarioDeps<'a>) -> ScenarioOutcome {
     let context = support::ScenarioContext {
         scenario: SCENARIO,
         token: deps.token,
+    };
+    let baseline = match ReleaseBaseline::capture_visible(deps.api).await {
+        Ok(baseline) => baseline,
+        Err(error) => {
+            return support::failure_without_run(
+                &context,
+                format!("could not record the release baseline: {error}"),
+            );
+        }
     };
     let inputs = json!({"correlation_id": deps.token});
     let spec = run::DispatchSpec {
@@ -56,41 +72,82 @@ pub(crate) async fn run<'a>(config: &Config, deps: &'a ScenarioDeps<'a>) -> Scen
         Ok(outcome) => outcome,
         Err(error) => {
             owned.cancel().await;
-            return support::failure_with_owned(&context, &owned, error.to_string());
+            let mut failure = support::failure_with_owned(&context, &owned, error.to_string());
+            let side_effects =
+                check_side_effects(deps.api, &baseline, &owned, &mut failure.report).await;
+            return combine_failure(failure, side_effects);
         }
     };
     let observation = outcome.observation().clone();
     let mut report = support::report_for(&context, &owned, &observation);
+    report.notes.push(baseline.visibility_note());
     if let Some(status) = terminal_status(&outcome, &mut report) {
         if let Some(note) = owned.interruption_note() {
             report
                 .notes
                 .push(format!("the final observation failed: {note}"));
         }
-        return ScenarioOutcome {
-            report,
-            status,
-            interrupted: owned.is_interrupted(),
+        let side_effects = check_side_effects(deps.api, &baseline, &owned, &mut report).await;
+        return match side_effects {
+            Ok(()) => ScenarioOutcome {
+                report,
+                status,
+                interrupted: owned.is_interrupted(),
+            },
+            Err(detail) => support::fail(report, detail),
         };
     }
     let validation = validate_run(config, deps.workflows, &observation, &mut report);
-    let artefacts = check_artifacts(deps.api, owned.run_id(), &mut report).await;
-    match (validation, artefacts) {
-        (Ok(()), Ok(())) => {}
-        (Err(detail), Ok(())) | (Ok(()), Err(detail)) => {
-            return support::fail(report, detail);
-        }
-        (Err(validation), Err(artefacts)) => {
-            return support::fail(
-                report,
-                format!("{validation}; artefact check failed: {artefacts}"),
-            );
+    let side_effects = check_side_effects(deps.api, &baseline, &owned, &mut report).await;
+    match (validation, side_effects) {
+        (Ok(()), Ok(())) => ScenarioOutcome {
+            report,
+            status: ExitStatus::Pass,
+            interrupted: false,
+        },
+        (Err(detail), Ok(())) | (Ok(()), Err(detail)) => support::fail(report, detail),
+        (Err(validation), Err(side_effects)) => support::fail(
+            report,
+            format!("{validation}; side-effect check failed: {side_effects}"),
+        ),
+    }
+}
+
+/// Report any release, asset, or workflow artefact the run left behind.
+async fn check_side_effects(
+    api: &dyn GitHubApi,
+    baseline: &ReleaseBaseline,
+    owned: &run::OwnedRun<'_>,
+    report: &mut ScenarioReport,
+) -> Result<(), String> {
+    let releases = baseline
+        .additions_now(api)
+        .await
+        .map_err(|error| format!("could not list releases: {error}"));
+    let artefacts = check_artifacts(api, owned.run_id(), report).await;
+    match (releases, artefacts) {
+        (Ok(additions), Ok(())) if additions.is_empty() => Ok(()),
+        (Ok(additions), Ok(())) => Err(format!("the dry run created {}", additions.join(", "))),
+        (Err(detail), Ok(())) | (Ok(_), Err(detail)) => Err(detail),
+        (Err(releases), Err(artefacts)) => {
+            Err(format!("{releases}; artefact check failed: {artefacts}"))
         }
     }
-    ScenarioOutcome {
-        report,
-        status: ExitStatus::Pass,
-        interrupted: false,
+}
+
+fn combine_failure(
+    mut outcome: ScenarioOutcome,
+    side_effects: Result<(), String>,
+) -> ScenarioOutcome {
+    match side_effects {
+        Ok(()) => outcome,
+        Err(detail) => {
+            outcome.report.notes.push(detail);
+            ScenarioOutcome {
+                status: ExitStatus::Failure,
+                ..outcome
+            }
+        }
     }
 }
 
@@ -191,19 +248,21 @@ fn verify_runners(
 fn check_structure(jobs: &[Job]) -> Result<(), String> {
     let metadata = find_job(jobs, METADATA_JOB)?;
     require_conclusion(metadata, "success", METADATA_JOB)?;
-    let builds: Vec<&Job> = jobs
+    for name in EXPECTED_BUILDS {
+        let build = find_job(jobs, name)?;
+        require_conclusion(build, "success", name)?;
+    }
+    let observed_builds = jobs
         .iter()
         .filter(|job| job.name.starts_with(BUILD_PREFIX))
-        .collect();
-    if builds.len() != EXPECTED_BUILDS {
+        .count();
+    if observed_builds != EXPECTED_BUILDS.len() {
         return Err(format!(
-            "expected {EXPECTED_BUILDS} matrix build jobs, found {}; observed jobs: {:?}",
-            builds.len(),
+            "expected {} distinct matrix build jobs, found {}; observed jobs: {:?}",
+            EXPECTED_BUILDS.len(),
+            observed_builds,
             support::observed_names(jobs)
         ));
-    }
-    for build in builds {
-        require_conclusion(build, "success", &build.name)?;
     }
     let publish = find_job(jobs, PUBLISH_JOB)?;
     require_conclusion(publish, "skipped", PUBLISH_JOB)?;

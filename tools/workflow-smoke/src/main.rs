@@ -8,6 +8,7 @@
 
 mod config;
 mod github;
+mod release_baseline;
 mod report;
 mod run;
 mod runners;

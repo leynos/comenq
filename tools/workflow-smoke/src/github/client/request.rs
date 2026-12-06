@@ -41,19 +41,27 @@ pub(super) struct DispatchDetails {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct RunList {
+    /// The total number of runs matching the filters.
     #[serde(default)]
+    pub(super) total_count: Option<u64>,
     pub(super) workflow_runs: Vec<WorkflowRun>,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct JobList {
+    /// The total number of jobs in the run.
     #[serde(default)]
+    pub(super) total_count: Option<u64>,
     pub(super) jobs: Vec<Job>,
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct ArtifactList {
+    /// The total number of artefacts in the run.
     #[serde(default)]
+    pub(super) total_count: Option<u64>,
+    /// The page of artefacts. The field is required: a response that omits it
+    /// is malformed, not an empty listing.
     pub(super) artifacts: Vec<Artifact>,
 }
 
@@ -143,6 +151,33 @@ pub(super) fn rate_limit_wait(
         None
     };
     Some(retry_after.max(reset_wait).unwrap_or(fallback))
+}
+
+/// Report whether a listing page is the last one.
+///
+/// GitHub omits `total_count` from some older responses; in that case a short
+/// page is the only signal that the listing ended.
+pub(super) fn is_last_page(collected: u64, total: Option<u64>, page_len: usize) -> bool {
+    match total {
+        Some(total) => collected >= total,
+        None => page_len < super::PAGE_SIZE,
+    }
+}
+
+/// Check that a paginated listing returned everything GitHub advertised.
+pub(super) fn ensure_complete(
+    path: &str,
+    collected: u64,
+    total: Option<u64>,
+) -> Result<(), crate::github::GitHubError> {
+    match total {
+        Some(total) if total != collected => Err(crate::github::GitHubError::IncompleteListing {
+            path: path.to_owned(),
+            collected,
+            total,
+        }),
+        _ => Ok(()),
+    }
 }
 
 pub(super) fn encode(value: &str) -> String {
