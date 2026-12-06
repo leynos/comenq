@@ -495,6 +495,81 @@ else. A Dependabot pull request merged by the automerge workflow fires no push
 event, so that merge publishes nothing until the next push to `main`
 (shared-actions #518 tracks the fix).
 
+## Live workflow smoke tests
+
+The static contracts in `tests/workflow_contracts` read workflow YAML; they do
+not dispatch it. `tools/workflow-smoke` is an opt-in harness that dispatches
+the repository-owned paths and verifies what GitHub actually did: the run it
+owns, the runners GitHub assigned, the job conclusions, and the comments,
+releases, and artefacts left behind. It supplements the static contracts; it
+does not replace them.
+
+The harness refuses to start unless both `COMENQ_SMOKE_LIVE=1` and an explicit
+`--repo owner/name` are present. Run it through the Make target:
+
+```sh
+COMENQ_SMOKE_LIVE=1 make smoke-workflows \
+  SMOKE_ARGS="--repo leynos/comenq --pr-number 167"
+```
+
+`--scenario` selects `all` (the default), `delayed-comment`, or
+`release-dry-run`. `--ref` selects the branch or tag to dispatch, and defaults
+to `main`. The checkout running the harness must match that ref, because the
+runner checks read its workflow YAML. The GitHub workflow
+`.github/workflows/workflow-smoke.yml` is manual-only and performs that
+checkout for a CI-hosted run.
+
+### Delayed comment and release dry runs
+
+The delayed-comment scenario waits for the requested delay and, by default,
+dispatches the workflow with `dry_run: true`. It requires the comment step to
+be skipped, no comment to carry the run's token, and the measured wait to be
+within 30 seconds of the requested delay. The delay is capped at 340 minutes
+and the workflow job at 350 minutes. Comment mode (`--comment-mode true`) is
+explicit: it requires an open pull request labelled `workflow-smoke`, posts one
+token-bearing comment as `github-actions[bot]`, deletes only that comment by
+identifier, and fails if it survives.
+
+The release dry-run scenario dispatches `release-dry-run.yml`. It requires a
+successful run and metadata job, four successful matrix builds, a skipped
+publishing job, a successful `assert-dry-run-policy` job, and no workflow
+artefacts. An unexpected artefact is reported by identifier and name and is
+left in place as evidence; the harness never deletes artefacts.
+
+A GitHub `workflow_dispatch` trigger is only offered from the default branch.
+The release dry run also needs the pinned `determine-release-modes` action to
+accept `workflow_dispatch`; the current `leynos/shared-actions` pin already
+does, and Dependabot owns future pin bumps.
+
+### Token permissions
+
+The harness uses the workflow's `GITHUB_TOKEN`; it never reads a personal token.
+`.github/workflows/workflow-smoke.yml` grants exactly these permissions at job
+level:
+
+| Mode         | Permission                    | Purpose                           |
+| ------------ | ----------------------------- | --------------------------------- |
+| Default      | Actions: read and write       | Dispatch workflows and cancel     |
+| Default      | Contents: read                | Read the dispatched workflow YAML |
+| Comment mode | Pull requests: read and write | Check the label, post, and delete |
+
+`GITHUB_STEP_SUMMARY` receives the same Markdown report that standard error
+carries, so a CI-hosted run keeps its evidence after the log expires.
+
+### Runner availability
+
+The harness treats a job that stays queued without a `runner_name` as runner
+unavailability. It never falls back to another label set. If a run exhausts its
+queue timeout, the harness cancels only the run it owns, reports exit code `3`,
+and leaves the original timeout and any cancellation error in its report.
+`--queue-timeout-minutes` defaults to 15 and `--run-timeout-minutes` to 60;
+`--expected-label-prefix` additionally requires every assigned label to carry a
+prefix, which is how a Namespace runner profile is pinned.
+
+The process exits with `0` on a pass, `1` on a workflow or assertion failure,
+`2` on a configuration error or a refused opt-in, and `3` when a runner never
+became available.
+
 ## YAML lint
 
 `make lint` runs `make yamllint` and `make actionlint` as prerequisites.

@@ -1,4 +1,4 @@
-.PHONY: help all clean test test-cucumber test-cov test-cov-lcov test-workflow-contracts check-cv005 build release lint typecheck fmt check-fmt markdownlint nixie spelling
+.PHONY: help all clean test test-cucumber test-cov test-cov-lcov test-workflow-contracts check-cv005 build release lint typecheck fmt check-fmt markdownlint nixie spelling smoke-workflows
 
 APP ?= comenq
 CARGO ?= cargo
@@ -91,6 +91,14 @@ check-cv005: ## Run the shared CV-005 contract against this repository
 
 test-workflow-contracts: check-cv005 ## Validate the workflow contracts (CV-005 CodeScene coverage, mutation testing)
 	$(UV_ENV) $(UV) run --python 3.13 --with 'pytest>=8,<10' --with 'pyyaml>=6,<7' --with 'hypothesis>=6,<7' pytest tests/workflow_contracts -q
+
+# The live smoke harness is deliberately outside `all` and `test`: it
+# dispatches real workflows, waits for runners, and may post a comment. The
+# binary refuses to run unless COMENQ_SMOKE_LIVE=1 is also set, so this target
+# passes the operator's environment through instead of faking the opt-in.
+SMOKE_ARGS ?=
+smoke-workflows: ## Run live GitHub Actions smoke tests (requires COMENQ_SMOKE_LIVE=1)
+	$(CARGO) run -p workflow-smoke -- $(SMOKE_ARGS)
 
 target/%/$(APP): ## Build binary in debug or release mode
 	$(if $(findstring release,$(@)),RUSTFLAGS="$${RUSTFLAGS-}",RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(STANDARD_RUSTFLAGS)") $(CARGO) build $(BUILD_JOBS) $(if $(findstring release,$(@)),--release) --bin $(APP)

@@ -3,6 +3,9 @@ name: delayed-pr-comment
 # Manual rehearsal of the delayed-comment path: wait, then post one comment on
 # a pull request. Every input reaches the shell through `env:`, never through
 # `${{ }}` inside a `run:` body, so a dispatcher cannot inject shell syntax.
+# The job is owned here rather than delegated to the shared reusable workflow
+# so the live smoke harness can verify its runner, dry-run switch, and wait
+# duration from this repository's own YAML.
 #
 # The delay is capped at 340 minutes. The job timeout is 350 minutes, above
 # that cap: GitHub cancels a job at 360 minutes, so the cap leaves ten minutes
