@@ -1,0 +1,156 @@
+//! Shared report construction and scenario helpers.
+
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use crate::{
+    config::Config,
+    github::Job,
+    report::{ExitStatus, JobReport, ScenarioReport},
+    run::{Observation, OwnedRun},
+};
+
+use super::ScenarioOutcome;
+
+/// How much shorter than the requested wait a measured wait may be.
+pub(crate) const WAIT_TOLERANCE: Duration = Duration::from_secs(30);
+
+/// The checkout root that local reusable-workflow paths resolve against.
+pub(crate) fn repo_root(config: &Config) -> PathBuf {
+    config
+        .workflow_dir
+        .parent()
+        .and_then(Path::parent)
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+}
+
+/// The path of one workflow inside the configured workflow directory.
+pub(crate) fn workflow_path(config: &Config, file: &str) -> PathBuf {
+    config.workflow_dir.join(file)
+}
+
+/// Build the report for a run the harness owned.
+pub(crate) fn report_for(
+    scenario: &str,
+    token: &str,
+    owned: &OwnedRun<'_>,
+    observation: &Observation,
+) -> ScenarioReport {
+    ScenarioReport {
+        scenario: scenario.to_owned(),
+        token: token.to_owned(),
+        run_id: owned.run_id(),
+        html_url: owned.html_url().map(str::to_owned),
+        status: observation.status().to_owned(),
+        conclusion: observation.conclusion().to_owned(),
+        jobs: job_reports(observation),
+        skipped_jobs: observation
+            .jobs
+            .iter()
+            .filter(|job| job.is_skipped())
+            .map(|job| job.name.clone())
+            .collect(),
+        failed_steps: failed_steps(observation),
+        cleanup: owned
+            .cleanup()
+            .map(crate::run::Cleanup::describe)
+            .into_iter()
+            .collect(),
+        notes: Vec::new(),
+    }
+}
+
+/// Build a report for a failure that happened before a run was owned.
+pub(crate) fn failure_without_run(scenario: &str, token: &str, detail: String) -> ScenarioOutcome {
+    let report = ScenarioReport {
+        scenario: scenario.to_owned(),
+        token: token.to_owned(),
+        run_id: 0,
+        html_url: None,
+        status: "not dispatched".to_owned(),
+        conclusion: "-".to_owned(),
+        jobs: Vec::new(),
+        skipped_jobs: Vec::new(),
+        failed_steps: Vec::new(),
+        cleanup: Vec::new(),
+        notes: vec![detail],
+    };
+    ScenarioOutcome {
+        report,
+        status: ExitStatus::Failure,
+    }
+}
+
+/// Add a failure detail and return the outcome.
+pub(crate) fn fail(mut report: ScenarioReport, detail: String) -> ScenarioOutcome {
+    report.notes.push(detail);
+    ScenarioOutcome {
+        report,
+        status: ExitStatus::Failure,
+    }
+}
+
+fn job_reports(observation: &Observation) -> Vec<JobReport> {
+    observation
+        .jobs
+        .iter()
+        .map(|job| JobReport {
+            name: job.name.clone(),
+            status: job.status.as_deref().unwrap_or("unknown").to_owned(),
+            conclusion: job.conclusion.as_deref().unwrap_or("-").to_owned(),
+            runner_name: job.runner_name.as_deref().unwrap_or("-").to_owned(),
+            runner_group: job.runner_group_name.as_deref().unwrap_or("-").to_owned(),
+            labels: job.labels.clone(),
+        })
+        .collect()
+}
+
+fn failed_steps(observation: &Observation) -> Vec<String> {
+    observation
+        .jobs
+        .iter()
+        .flat_map(|job| {
+            let job_name = job.name.clone();
+            job.steps
+                .iter()
+                .filter(|step| is_failed(step.conclusion.as_deref()))
+                .map(move |step| format!("{job_name} / {}", step.name))
+        })
+        .collect()
+}
+
+fn is_failed(conclusion: Option<&str>) -> bool {
+    matches!(
+        conclusion,
+        Some("failure" | "timed_out" | "action_required")
+    )
+}
+
+/// The names of every observed job, for a structure-mismatch diagnostic.
+pub(crate) fn observed_names(jobs: &[Job]) -> Vec<&str> {
+    jobs.iter().map(|job| job.name.as_str()).collect()
+}
+
+/// Summarise the verified runner assignments for a report.
+pub(crate) fn runner_note(verification: &crate::runners::RunnerVerification) -> String {
+    let assignments: Vec<String> = verification
+        .records
+        .iter()
+        .map(|record| {
+            format!(
+                "{} on {} in {} ({})",
+                record.name,
+                record.runner_name,
+                record.runner_group,
+                record.labels.join(",")
+            )
+        })
+        .collect();
+    if assignments.is_empty() {
+        "no runner assignments were checked".to_owned()
+    } else {
+        format!("verified runners: {}", assignments.join("; "))
+    }
+}

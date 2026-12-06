@@ -1,0 +1,283 @@
+//! The `octocrab`-backed adapter and its raw request helpers.
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use chrono::{DateTime, SecondsFormat, Utc};
+use http::header::HeaderName;
+use octocrab::Octocrab;
+
+use comenq::RepoSlug;
+
+mod request;
+
+use request::{
+    ArtifactList, DispatchDetails, JobList, Method, PullRequestResponse, RawResponse, RunList,
+    encode, is_rate_limited, parse_json, retry_after_delay,
+};
+
+use super::{
+    Artifact, DispatchOutcome, GitHubApi, GitHubError, IssueComment, Job, PullRequest, WorkflowRun,
+};
+
+/// The API version every request asks for.
+const API_VERSION: &str = "2022-11-28";
+/// The maximum number of rate-limit retries.
+const MAX_ATTEMPTS: u32 = 3;
+/// The page size used for every list request.
+const PAGE_SIZE: usize = 100;
+/// The largest number of comment pages a single read follows.
+const MAX_COMMENT_PAGES: u32 = 10;
+
+/// The real adapter over `octocrab`.
+pub(crate) struct OctocrabGitHub {
+    client: Octocrab,
+    owner: String,
+    repo: String,
+    backoff: Duration,
+}
+
+impl OctocrabGitHub {
+    /// Build an adapter for `repo`, authenticating with `token`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport error when the HTTP client cannot be built.
+    pub(crate) fn new(token: &str, repo: &RepoSlug) -> Result<Self, GitHubError> {
+        let client = Octocrab::builder()
+            .personal_token(token.to_owned())
+            .add_header(
+                HeaderName::from_static("x-github-api-version"),
+                API_VERSION.to_owned(),
+            )
+            .build()
+            .map_err(|error| GitHubError::Transport(error.to_string()))?;
+        Ok(Self::with_client(client, repo))
+    }
+
+    fn with_client(client: Octocrab, repo: &RepoSlug) -> Self {
+        Self {
+            client,
+            owner: repo.owner().to_owned(),
+            repo: repo.repo().to_owned(),
+            backoff: Duration::from_secs(2),
+        }
+    }
+
+    #[cfg(test)]
+    #[expect(clippy::expect_used, reason = "wiremock URIs are always valid")]
+    pub(super) fn for_server(token: &str, repo: &RepoSlug, server: &wiremock::MockServer) -> Self {
+        let client = Octocrab::builder()
+            .personal_token(token.to_owned())
+            .add_header(
+                HeaderName::from_static("x-github-api-version"),
+                API_VERSION.to_owned(),
+            )
+            .base_uri(server.uri())
+            .expect("mock server URI is valid")
+            .build()
+            .expect("the mock client builds");
+        Self::with_client(client, repo)
+    }
+
+    async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, GitHubError> {
+        let response = self.send(Method::Get, path, None).await?;
+        parse_json(path, &response.body)
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<RawResponse, GitHubError> {
+        let mut attempt = 0u32;
+        loop {
+            let response = match method {
+                Method::Get => self.client._get(path.to_owned()).await,
+                Method::Post => self.client._post(path.to_owned(), body).await,
+                Method::Delete => {
+                    self.client
+                        ._delete(path.to_owned(), None::<&serde_json::Value>)
+                        .await
+                }
+            }
+            .map_err(|error| GitHubError::Transport(error.to_string()))?;
+            let status = response.status().as_u16();
+            let retry_after = retry_after_delay(response.headers());
+            let remaining = response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let response_body = self
+                .client
+                .body_to_string(response)
+                .await
+                .map_err(|error| GitHubError::Transport(error.to_string()))?;
+            if is_rate_limited(status, retry_after, remaining.as_deref(), &response_body) {
+                if attempt + 1 >= MAX_ATTEMPTS {
+                    return Err(GitHubError::RateLimited {
+                        attempts: MAX_ATTEMPTS,
+                    });
+                }
+                let delay =
+                    retry_after.unwrap_or_else(|| self.backoff.saturating_mul(2u32.pow(attempt)));
+                tokio::time::sleep(delay).await;
+                attempt += 1;
+                continue;
+            }
+            if !(200..300).contains(&status) {
+                return Err(GitHubError::Http {
+                    method: method.name(),
+                    path: path.to_owned(),
+                    status,
+                    body: response_body,
+                });
+            }
+            return Ok(RawResponse {
+                status,
+                body: response_body,
+            });
+        }
+    }
+}
+
+#[async_trait]
+impl GitHubApi for OctocrabGitHub {
+    async fn dispatch_workflow(
+        &self,
+        workflow: &str,
+        git_ref: &str,
+        inputs: serde_json::Value,
+    ) -> Result<DispatchOutcome, GitHubError> {
+        let path = format!(
+            "/repos/{}/{}/actions/workflows/{}/dispatches",
+            self.owner,
+            self.repo,
+            encode(workflow)
+        );
+        let body = serde_json::json!({
+            "ref": git_ref,
+            "inputs": inputs,
+            "return_run_details": true,
+        });
+        let response = self.send(Method::Post, &path, Some(&body)).await?;
+        if response.status == 204 || response.body.trim().is_empty() {
+            return Ok(DispatchOutcome::Accepted);
+        }
+        let details: DispatchDetails = parse_json(&path, &response.body)?;
+        Ok(DispatchOutcome::Run {
+            id: details.workflow_run_id,
+            html_url: details.html_url,
+        })
+    }
+
+    async fn get_run(&self, run_id: u64) -> Result<WorkflowRun, GitHubError> {
+        let path = format!("/repos/{}/{}/actions/runs/{run_id}", self.owner, self.repo);
+        self.get_json(&path).await
+    }
+
+    async fn list_runs(
+        &self,
+        workflow: &str,
+        event: &str,
+        branch: &str,
+        created_at: DateTime<Utc>,
+    ) -> Result<Vec<WorkflowRun>, GitHubError> {
+        let created = format!(
+            ">={}",
+            created_at.to_rfc3339_opts(SecondsFormat::Secs, true)
+        );
+        let path = format!(
+            "/repos/{}/{}/actions/workflows/{}/runs?event={}&branch={}&created={}&per_page={PAGE_SIZE}",
+            self.owner,
+            self.repo,
+            encode(workflow),
+            encode(event),
+            encode(branch),
+            encode(&created)
+        );
+        let response: RunList = self.get_json(&path).await?;
+        Ok(response.workflow_runs)
+    }
+
+    async fn list_jobs(&self, run_id: u64) -> Result<Vec<Job>, GitHubError> {
+        let path = format!(
+            "/repos/{}/{}/actions/runs/{run_id}/jobs?per_page={PAGE_SIZE}",
+            self.owner, self.repo
+        );
+        let response: JobList = self.get_json(&path).await?;
+        Ok(response.jobs)
+    }
+
+    async fn list_artifacts(&self, run_id: u64) -> Result<Vec<Artifact>, GitHubError> {
+        let path = format!(
+            "/repos/{}/{}/actions/runs/{run_id}/artifacts?per_page={PAGE_SIZE}",
+            self.owner, self.repo
+        );
+        let response: ArtifactList = self.get_json(&path).await?;
+        Ok(response.artifacts)
+    }
+
+    async fn cancel_run(&self, run_id: u64) -> Result<(), GitHubError> {
+        let path = format!(
+            "/repos/{}/{}/actions/runs/{run_id}/cancel",
+            self.owner, self.repo
+        );
+        self.send(Method::Post, &path, None).await?;
+        Ok(())
+    }
+
+    async fn get_pull_request(&self, number: u64) -> Result<PullRequest, GitHubError> {
+        let path = format!("/repos/{}/{}/pulls/{number}", self.owner, self.repo);
+        let response: PullRequestResponse = self.get_json(&path).await?;
+        Ok(PullRequest {
+            number: response.number,
+            state: response.state,
+            labels: response
+                .labels
+                .into_iter()
+                .map(|label| label.name)
+                .collect(),
+        })
+    }
+
+    async fn list_issue_comments(
+        &self,
+        number: u64,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<IssueComment>, GitHubError> {
+        let since = since.to_rfc3339_opts(SecondsFormat::Secs, true);
+        let mut comments = Vec::new();
+        for page in 1..=MAX_COMMENT_PAGES {
+            let path = format!(
+                "/repos/{}/{}/issues/{number}/comments?since={}&per_page={PAGE_SIZE}&page={page}",
+                self.owner,
+                self.repo,
+                encode(&since)
+            );
+            let mut batch: Vec<IssueComment> = self.get_json(&path).await?;
+            let count = batch.len();
+            comments.append(&mut batch);
+            if count < PAGE_SIZE {
+                break;
+            }
+        }
+        Ok(comments)
+    }
+
+    async fn delete_issue_comment(&self, comment_id: u64) -> Result<(), GitHubError> {
+        let path = format!(
+            "/repos/{}/{}/issues/comments/{comment_id}",
+            self.owner, self.repo
+        );
+        self.send(Method::Delete, &path, None).await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod rate_limit_tests;
+#[cfg(test)]
+mod tests;

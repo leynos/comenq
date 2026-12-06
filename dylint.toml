@@ -23,9 +23,14 @@ max_complexity = 9
 #   files and packaging manifests inside ambient tempdirs, which the Whitaker
 #   user's guide lists as a sanctioned exclusion category (test support
 #   utilities).
+# - workflow-smoke: the opt-in live harness reads the workflow YAML of the
+#   checkout it was told to dispatch and appends to GitHub's step-summary
+#   file. Both paths are ambient by design: the operator owns the checkout,
+#   and GitHub supplies the summary path in the step environment.
 [no_std_fs_operations]
 excluded_crates = [
     "build_script_build",
     "comenqd",
     "cucumber",
+    "workflow-smoke",
 ]

@@ -1,0 +1,250 @@
+//! Unit tests for workflow runner declarations and observed-job matching.
+
+#![expect(
+    clippy::expect_used,
+    reason = "test fixtures use expect to state their assumptions"
+)]
+
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
+
+use crate::github::Job;
+
+use super::{DeclaredJob, DeclaredWorkflow, RunnerError, verify};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("the crate lives two levels below the repository root")
+        .to_path_buf()
+}
+
+fn write_workflow(root: &Path, name: &str, body: &str) -> PathBuf {
+    let path = root.join(".github").join("workflows").join(name);
+    std::fs::create_dir_all(path.parent().expect("the workflow has a parent"))
+        .expect("the workflow directory is created");
+    std::fs::write(&path, body).expect("the workflow is written");
+    path
+}
+
+fn declare(job: &str, labels: &[&str]) -> DeclaredWorkflow {
+    DeclaredWorkflow {
+        jobs: vec![DeclaredJob {
+            name: job.to_owned(),
+            labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+        }],
+    }
+}
+
+fn observed(job: &str, labels: &[&str], runner: Option<&str>) -> Job {
+    Job {
+        name: job.to_owned(),
+        status: Some("completed".to_owned()),
+        conclusion: Some("success".to_owned()),
+        runner_name: runner.map(str::to_owned),
+        runner_group_name: Some("Default".to_owned()),
+        labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+        steps: Vec::new(),
+    }
+}
+
+#[test]
+fn loads_a_literal_label() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let path = write_workflow(
+        root.path(),
+        "one.yml",
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n",
+    );
+    let declared = DeclaredWorkflow::load(root.path(), &path).expect("the workflow parses");
+    assert_eq!(declared.jobs.len(), 1);
+    assert_eq!(declared.jobs.first().expect("one job").name, "build");
+    assert_eq!(
+        declared.jobs.first().expect("one job").labels,
+        BTreeSet::from(["ubuntu-latest".to_owned()])
+    );
+}
+
+#[test]
+fn loads_a_label_sequence() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let path = write_workflow(
+        root.path(),
+        "two.yml",
+        "jobs:\n  build:\n    runs-on: [self-hosted, linux, x64]\n",
+    );
+    let declared = DeclaredWorkflow::load(root.path(), &path).expect("the workflow parses");
+    assert_eq!(
+        declared.jobs.first().expect("one job").labels,
+        BTreeSet::from([
+            "self-hosted".to_owned(),
+            "linux".to_owned(),
+            "x64".to_owned()
+        ])
+    );
+}
+
+#[test]
+fn rejects_an_expression_runs_on() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let path = write_workflow(
+        root.path(),
+        "expr.yml",
+        "jobs:\n  build:\n    runs-on: ${{ matrix.os }}\n",
+    );
+    let error = DeclaredWorkflow::load(root.path(), &path).expect_err("an expression is refused");
+    assert!(matches!(error, RunnerError::UnsupportedRunsOn { .. }));
+}
+
+#[test]
+fn rejects_a_missing_runs_on() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let path = write_workflow(
+        root.path(),
+        "missing.yml",
+        "jobs:\n  build:\n    steps: []\n",
+    );
+    let error = DeclaredWorkflow::load(root.path(), &path).expect_err("runs-on is mandatory");
+    assert!(matches!(error, RunnerError::MissingRunsOn { .. }));
+}
+
+#[test]
+fn collects_local_reusable_callees() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_workflow(
+        root.path(),
+        "callee.yml",
+        "jobs:\n  metadata:\n    runs-on: ubuntu-latest\n  publish:\n    name: Publish\n    runs-on: ubuntu-latest\n",
+    );
+    let caller = write_workflow(
+        root.path(),
+        "caller.yml",
+        "jobs:\n  release:\n    uses: ./.github/workflows/callee.yml\n  policy:\n    runs-on: ubuntu-latest\n",
+    );
+    let declared = DeclaredWorkflow::load(root.path(), &caller).expect("the workflow parses");
+    let names: Vec<&str> = declared.jobs.iter().map(|job| job.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["release / metadata", "release / Publish", "policy"]
+    );
+}
+
+#[test]
+fn verify_accepts_declared_labels_and_a_runner() {
+    let declared = declare("build", &["ubuntu-latest"]);
+    let verification = verify(
+        &declared,
+        &[observed("build", &["ubuntu-latest"], Some("runner-1"))],
+        None,
+    )
+    .expect("the runner matches");
+    assert_eq!(verification.records.len(), 1);
+    assert_eq!(
+        verification
+            .records
+            .first()
+            .expect("one record")
+            .runner_name,
+        "runner-1"
+    );
+}
+
+#[test]
+fn verify_separates_skipped_jobs() {
+    let declared = declare("build", &["ubuntu-latest"]);
+    let mut skipped = observed("publish", &["ubuntu-latest"], None);
+    skipped.conclusion = Some("skipped".to_owned());
+    let verification = verify(&declared, &[skipped], None).expect("a skipped job needs no runner");
+    assert!(verification.records.is_empty());
+    assert_eq!(verification.skipped, vec!["publish".to_owned()]);
+}
+
+#[test]
+fn verify_rejects_undeclared_labels() {
+    let declared = declare("build", &["ubuntu-latest"]);
+    let error = verify(
+        &declared,
+        &[observed(
+            "build",
+            &["namespace-profile-default"],
+            Some("runner-1"),
+        )],
+        None,
+    )
+    .expect_err("the labels are not declared");
+    match error {
+        RunnerError::UndeclaredLabels { job, labels, .. } => {
+            assert_eq!(job, "build");
+            assert_eq!(labels, vec!["namespace-profile-default".to_owned()]);
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[test]
+fn verify_rejects_a_missing_runner_name() {
+    let declared = declare("build", &["ubuntu-latest"]);
+    let error = verify(
+        &declared,
+        &[observed("build", &["ubuntu-latest"], None)],
+        None,
+    )
+    .expect_err("a runner name is mandatory");
+    assert!(matches!(error, RunnerError::MissingRunnerName { .. }));
+}
+
+#[test]
+fn verify_enforces_the_expected_label_prefix() {
+    let declared = declare("build", &["namespace-profile-default"]);
+    verify(
+        &declared,
+        &[observed(
+            "build",
+            &["namespace-profile-default"],
+            Some("namespace-runner-1"),
+        )],
+        Some("namespace-profile-"),
+    )
+    .expect("the prefixed label is accepted");
+
+    let error = verify(
+        &declared,
+        &[observed(
+            "build",
+            &["namespace-profile-default"],
+            Some("namespace-runner-1"),
+        )],
+        Some("ubicloud-"),
+    )
+    .expect_err("the label lacks the configured prefix");
+    assert!(matches!(error, RunnerError::LabelPrefix { .. }));
+}
+
+#[test]
+fn the_real_release_dry_run_workflow_is_understood() {
+    let root = repo_root();
+    let path = root
+        .join(".github")
+        .join("workflows")
+        .join("release-dry-run.yml");
+    let declared = DeclaredWorkflow::load(&root, &path).expect("the repository workflow parses");
+    let names: Vec<&str> = declared.jobs.iter().map(|job| job.name.as_str()).collect();
+    assert!(names.contains(&"release / metadata"), "{names:?}");
+    assert!(
+        names.contains(&"release / Publish GitHub release"),
+        "{names:?}"
+    );
+    assert!(names.contains(&"assert-dry-run-policy"), "{names:?}");
+    assert!(
+        names
+            .iter()
+            .any(|name| name.starts_with("release / Build ")),
+        "{names:?}"
+    );
+    for job in &declared.jobs {
+        assert_eq!(job.labels, BTreeSet::from(["ubuntu-latest".to_owned()]));
+    }
+}

@@ -1,0 +1,120 @@
+//! Raw request helpers and response envelopes for the GitHub adapter.
+
+use std::{fmt::Write as _, time::Duration};
+
+use serde::Deserialize;
+
+use crate::github::{Artifact, Job, WorkflowRun};
+
+/// The largest `retry-after` the harness honours.
+const MAX_RETRY_AFTER_SECS: u64 = 60;
+
+/// The HTTP methods the adapter sends.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Method {
+    Get,
+    Post,
+    Delete,
+}
+
+impl Method {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Delete => "DELETE",
+        }
+    }
+}
+
+/// A raw response kept alongside its status.
+pub(super) struct RawResponse {
+    pub(super) status: u16,
+    pub(super) body: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct DispatchDetails {
+    pub(super) workflow_run_id: u64,
+    #[serde(default)]
+    pub(super) html_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct RunList {
+    #[serde(default)]
+    pub(super) workflow_runs: Vec<WorkflowRun>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct JobList {
+    #[serde(default)]
+    pub(super) jobs: Vec<Job>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct ArtifactList {
+    #[serde(default)]
+    pub(super) artifacts: Vec<Artifact>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct PullRequestResponse {
+    pub(super) number: u64,
+    pub(super) state: String,
+    #[serde(default)]
+    pub(super) labels: Vec<Label>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct Label {
+    pub(super) name: String,
+}
+
+pub(super) fn parse_json<T: serde::de::DeserializeOwned>(
+    path: &str,
+    body: &str,
+) -> Result<T, crate::github::GitHubError> {
+    serde_json::from_str(body).map_err(|error| crate::github::GitHubError::Json {
+        path: path.to_owned(),
+        detail: error.to_string(),
+    })
+}
+
+pub(super) fn retry_after_delay(headers: &http::HeaderMap) -> Option<Duration> {
+    headers
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(|seconds| Duration::from_secs(seconds.min(MAX_RETRY_AFTER_SECS)))
+}
+
+pub(super) fn is_rate_limited(
+    status: u16,
+    retry_after: Option<Duration>,
+    remaining: Option<&str>,
+    body: &str,
+) -> bool {
+    if status != 403 && status != 429 {
+        return false;
+    }
+    status == 429
+        || retry_after.is_some()
+        || remaining == Some("0")
+        || body.to_ascii_lowercase().contains("rate limit")
+}
+
+pub(super) fn encode(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                encoded.push(char::from(byte));
+            }
+            _ => {
+                let _ = write!(encoded, "%{byte:02X}");
+            }
+        }
+    }
+    encoded
+}

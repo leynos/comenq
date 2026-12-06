@@ -39,6 +39,7 @@ members = [
     "crates/comenq-transport",
     "crates/test-utils",
     "test-support",
+    "tools/workflow-smoke",
 ]
 resolver = "2"
 

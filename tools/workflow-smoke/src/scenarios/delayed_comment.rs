@@ -1,0 +1,335 @@
+//! The delayed-comment scenario: dispatch, wait, and verify no comment.
+//!
+//! The default mode requests the workflow's own dry run. The comment step must
+//! be skipped and no comment may carry the token. Comment mode is explicit: it
+//! requires an open pull request labelled `workflow-smoke`, and it deletes the
+//! one token-bearing comment it created, confirming the deletion.
+
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::{
+    config::Config,
+    github::{GitHubApi, IssueComment, Step},
+    report::{ExitStatus, ScenarioReport},
+    run::{self, Observation, PollBudget, PollOutcome},
+    runners::{self, DeclaredWorkflow},
+};
+
+use super::{ScenarioOutcome, support};
+
+/// The dispatched workflow.
+const WORKFLOW: &str = "delayed-pr-comment.yml";
+/// The scenario name in reports.
+const SCENARIO: &str = "delayed-comment";
+/// The fixed prefix of the smoke comment body.
+const MESSAGE_PREFIX: &str = "workflow-smoke validation token:";
+/// The label comment mode requires on the pull request.
+const REQUIRED_LABEL: &str = "workflow-smoke";
+/// The step that performs the wait.
+const WAIT_STEP: &str = "Validate inputs and wait";
+/// The step that posts the comment.
+const COMMENT_STEP: &str = "Comment on the pull request";
+/// The account that posts a comment with the workflow token.
+const COMMENT_AUTHOR: &str = "github-actions[bot]";
+
+/// Run the delayed-comment scenario.
+pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome {
+    let Some(pr_number) = config.pr_number else {
+        return support::failure_without_run(
+            SCENARIO,
+            "none",
+            "no pull request was configured".to_owned(),
+        );
+    };
+    let dry_run = !config.comment_mode;
+    let token = format!("workflow-smoke-{}", Uuid::new_v4());
+    if !dry_run && let Err(detail) = check_comment_precondition(api, pr_number).await {
+        return support::failure_without_run(SCENARIO, &token, detail);
+    }
+    let dispatched_at = Utc::now();
+    let inputs = json!({
+        "pr_number": pr_number.to_string(),
+        "delay_minutes": config.delay_minutes.to_string(),
+        "message": format!("{MESSAGE_PREFIX} {token}"),
+        "dry_run": dry_run.to_string(),
+        "correlation_id": token,
+    });
+    let mut owned = match run::dispatch(
+        api,
+        WORKFLOW,
+        &config.git_ref,
+        &token,
+        inputs,
+        poll_budget(config),
+    )
+    .await
+    {
+        Ok(owned) => owned,
+        Err(error) => {
+            return support::failure_without_run(SCENARIO, &token, error.to_string());
+        }
+    };
+    let outcome = match owned.poll().await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            owned.cancel().await;
+            return support::failure_without_run(SCENARIO, &token, error.to_string());
+        }
+    };
+    let observation = outcome.observation().clone();
+    let mut report = support::report_for(SCENARIO, &token, &owned, &observation);
+    if let Some(status) = terminal_status(&outcome, &mut report) {
+        return ScenarioOutcome { report, status };
+    }
+    let check = CommentCheck {
+        api,
+        pr_number,
+        token: &token,
+        dispatched_at,
+        dry_run,
+    };
+    if let Err(detail) = verify_completed_run(config, &check, &observation, &mut report).await {
+        return support::fail(report, detail);
+    }
+    ScenarioOutcome {
+        report,
+        status: ExitStatus::Pass,
+    }
+}
+
+/// The inputs comment-mode verification needs after the run completes.
+struct CommentCheck<'a> {
+    /// The GitHub API.
+    api: &'a dyn GitHubApi,
+    /// The pull request number.
+    pr_number: u64,
+    /// The correlation token.
+    token: &'a str,
+    /// When the dispatch was requested.
+    dispatched_at: DateTime<Utc>,
+    /// Whether the run requested the workflow's dry run.
+    dry_run: bool,
+}
+
+async fn verify_completed_run(
+    config: &Config,
+    check: &CommentCheck<'_>,
+    observation: &Observation,
+    report: &mut ScenarioReport,
+) -> Result<(), String> {
+    if observation.conclusion() != "success" {
+        return Err(format!("the run concluded {}", observation.conclusion()));
+    }
+    verify_runners(config, observation, report)?;
+    check_wait(observation, config.delay_minutes)?;
+    if check.dry_run {
+        check_step_conclusion(observation, COMMENT_STEP, "skipped")?;
+        assert_no_token_comment(check.api, check.pr_number, check.token, check.dispatched_at)
+            .await?;
+        report
+            .notes
+            .push("dry run: the comment step was skipped".to_owned());
+    } else {
+        check_step_conclusion(observation, COMMENT_STEP, "success")?;
+        assert_and_clean_comment(
+            check.api,
+            check.pr_number,
+            check.token,
+            check.dispatched_at,
+            report,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+fn poll_budget(config: &Config) -> PollBudget {
+    PollBudget {
+        queue_timeout: config.queue_timeout,
+        run_timeout: config.run_timeout,
+        interval: config.poll_interval,
+    }
+}
+
+fn terminal_status(outcome: &PollOutcome, report: &mut ScenarioReport) -> Option<ExitStatus> {
+    match outcome {
+        PollOutcome::Completed(_) => None,
+        PollOutcome::QueueTimeout(_) => {
+            report
+                .notes
+                .push("no runner was assigned to the queued job".to_owned());
+            Some(ExitStatus::RunnerUnavailable)
+        }
+        PollOutcome::RunTimeout(_) => {
+            report
+                .notes
+                .push("the run exceeded its whole-run timeout".to_owned());
+            Some(ExitStatus::Failure)
+        }
+        PollOutcome::Interrupted(_) => {
+            report
+                .notes
+                .push("the run was interrupted and cancelled".to_owned());
+            Some(ExitStatus::Failure)
+        }
+    }
+}
+
+fn verify_runners(
+    config: &Config,
+    observation: &Observation,
+    report: &mut ScenarioReport,
+) -> Result<(), String> {
+    let declared = DeclaredWorkflow::load(
+        &support::repo_root(config),
+        &support::workflow_path(config, WORKFLOW),
+    )
+    .map_err(|error| error.to_string())?;
+    let verification = runners::verify(
+        &declared,
+        &observation.jobs,
+        config.expected_label_prefix.as_deref(),
+    )
+    .map_err(|error| error.to_string())?;
+    let note = support::runner_note(&verification);
+    report.skipped_jobs = verification.skipped;
+    report.notes.push(note);
+    Ok(())
+}
+
+fn check_wait(observation: &Observation, delay_minutes: u32) -> Result<(), String> {
+    let step = find_step(observation, WAIT_STEP)
+        .ok_or_else(|| format!("the {WAIT_STEP:?} step is missing"))?;
+    let Some(started) = step.started_at else {
+        return Err(format!("the {WAIT_STEP:?} step has no start timestamp"));
+    };
+    let Some(completed) = step.completed_at else {
+        return Err(format!(
+            "the {WAIT_STEP:?} step has no completion timestamp"
+        ));
+    };
+    let observed = completed
+        .signed_duration_since(started)
+        .to_std()
+        .unwrap_or_default();
+    let requested = Duration::from_secs(u64::from(delay_minutes) * 60);
+    let required = requested.saturating_sub(support::WAIT_TOLERANCE);
+    if observed < required {
+        return Err(format!(
+            "the wait step lasted {observed:?}, below the required {required:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn check_step_conclusion(
+    observation: &Observation,
+    name: &str,
+    expected: &str,
+) -> Result<(), String> {
+    let step =
+        find_step(observation, name).ok_or_else(|| format!("the {name:?} step is missing"))?;
+    if step.conclusion.as_deref() == Some(expected) {
+        Ok(())
+    } else {
+        Err(format!(
+            "the {name:?} step concluded {:?}, expected {expected:?}",
+            step.conclusion
+        ))
+    }
+}
+
+fn find_step<'a>(observation: &'a Observation, name: &str) -> Option<&'a Step> {
+    observation
+        .jobs
+        .iter()
+        .flat_map(|job| &job.steps)
+        .find(|step| step.name == name)
+}
+
+async fn check_comment_precondition(api: &dyn GitHubApi, number: u64) -> Result<(), String> {
+    let pull = api
+        .get_pull_request(number)
+        .await
+        .map_err(|error| error.to_string())?;
+    if pull.state != "open" {
+        return Err(format!("pull request #{} is {}", pull.number, pull.state));
+    }
+    if !pull.labels.iter().any(|label| label == REQUIRED_LABEL) {
+        return Err(format!(
+            "pull request #{} lacks the {REQUIRED_LABEL} label",
+            pull.number
+        ));
+    }
+    Ok(())
+}
+
+async fn assert_no_token_comment(
+    api: &dyn GitHubApi,
+    number: u64,
+    token: &str,
+    since: DateTime<Utc>,
+) -> Result<(), String> {
+    let comments = api
+        .list_issue_comments(number, since)
+        .await
+        .map_err(|error| error.to_string())?;
+    if comments.iter().any(|comment| comment.body.contains(token)) {
+        Err("the dry run left a token-bearing comment".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+async fn assert_and_clean_comment(
+    api: &dyn GitHubApi,
+    number: u64,
+    token: &str,
+    since: DateTime<Utc>,
+    report: &mut ScenarioReport,
+) -> Result<(), String> {
+    let comments = api
+        .list_issue_comments(number, since)
+        .await
+        .map_err(|error| error.to_string())?;
+    let matching: Vec<&IssueComment> = comments
+        .iter()
+        .filter(|comment| comment.body.contains(token))
+        .collect();
+    if matching.len() != 1 {
+        return Err(format!(
+            "expected one token-bearing comment, found {}",
+            matching.len()
+        ));
+    }
+    let Some(comment) = matching.first() else {
+        return Err("the token-bearing comment disappeared".to_owned());
+    };
+    if comment.user.login != COMMENT_AUTHOR {
+        return Err(format!(
+            "the comment was posted by {}, not {COMMENT_AUTHOR}",
+            comment.user.login
+        ));
+    }
+    api.delete_issue_comment(comment.id)
+        .await
+        .map_err(|error| error.to_string())?;
+    report
+        .cleanup
+        .push(format!("deleted comment {}", comment.id));
+    let after = api
+        .list_issue_comments(number, since)
+        .await
+        .map_err(|error| error.to_string())?;
+    if after.iter().any(|comment| comment.body.contains(token)) {
+        return Err("the comment survived deletion".to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
