@@ -145,7 +145,8 @@ impl OctocrabGitHub {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<RawResponse, GitHubError> {
-        let response = tokio::time::timeout(self.request_timeout, async {
+        let deadline = tokio::time::Instant::now() + self.request_timeout;
+        let response = tokio::time::timeout_at(deadline, async {
             match method {
                 Method::Get => self.client._get(path.to_owned()).await,
                 Method::Post => self.client._post(path.to_owned(), body).await,
@@ -163,13 +164,12 @@ impl OctocrabGitHub {
         .map_err(|error| GitHubError::Transport(error.to_string()))?;
         let headers = response.headers().clone();
         let status = response.status().as_u16();
-        let body_text =
-            tokio::time::timeout(self.request_timeout, self.client.body_to_string(response))
-                .await
-                .map_err(|_| GitHubError::Timeout {
-                    path: path.to_owned(),
-                })?
-                .map_err(|error| GitHubError::Transport(error.to_string()))?;
+        let body_text = tokio::time::timeout_at(deadline, self.client.body_to_string(response))
+            .await
+            .map_err(|_| GitHubError::Timeout {
+                path: path.to_owned(),
+            })?
+            .map_err(|error| GitHubError::Transport(error.to_string()))?;
         Ok(RawResponse {
             status,
             headers,

@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 
+use clap::Parser;
 use rstest::{fixture, rstest};
 use tempfile::TempDir;
 
@@ -37,6 +38,21 @@ fn setup() -> Setup {
         workflow_dir: PathBuf::from(dir.path()),
     };
     Setup { dir, cli }
+}
+
+#[test]
+fn comment_mode_accepts_an_explicit_boolean() {
+    let cli = Cli::try_parse_from([
+        "workflow-smoke",
+        "--repo",
+        "leynos/comenq",
+        "--pr-number",
+        "167",
+        "--comment-mode",
+        "true",
+    ])
+    .expect("the documented command line parses");
+    assert!(cli.comment_mode);
 }
 
 #[rstest]

@@ -276,6 +276,10 @@ fn the_reset_delay_is_measured_at_the_check() {
         parse_reset_delay(&reset, now + chrono::Duration::seconds(2)),
         Some(Duration::from_secs(59))
     );
+    assert_eq!(
+        parse_reset_delay(&(now.timestamp() - 10).to_string(), now),
+        Some(Duration::ZERO)
+    );
 }
 
 #[test]

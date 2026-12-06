@@ -131,6 +131,25 @@ async fn interruption_survives_a_failed_final_observation() {
     assert_eq!(owned.cleanup(), Some(&Cleanup::Cancelled));
 }
 
+#[tokio::test]
+async fn a_cancel_error_after_completion_is_terminal() {
+    let mut api = MockGitHubApi::new();
+    api.expect_cancel_run().returning(|_| {
+        Err(GitHubError::Http {
+            method: "POST",
+            path: "/cancel".to_owned(),
+            status: 409,
+            body: "conflict".to_owned(),
+        })
+    });
+    api.expect_get_run()
+        .returning(|_| Ok(run("completed", Some("success"), "unrelated")));
+
+    let cleanup = cancel_run(&api, 7, Duration::from_secs(10)).await;
+
+    assert_eq!(cleanup, Cleanup::Completed("success".to_owned()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_cancellation_error_is_retained_with_the_timeout() {
     let mut api = MockGitHubApi::new();

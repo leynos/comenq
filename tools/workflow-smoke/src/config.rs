@@ -66,6 +66,7 @@ struct Cli {
         long,
         env = "COMENQ_SMOKE_COMMENT_MODE",
         default_value_t = false,
+        action = clap::ArgAction::Set,
         value_parser = clap::builder::BoolishValueParser::new()
     )]
     comment_mode: bool,

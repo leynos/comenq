@@ -104,7 +104,7 @@ fn is_finished(job: &Job) -> bool {
 
 pub(super) async fn cancel_run(api: &dyn GitHubApi, run_id: u64, interval: Duration) -> Cleanup {
     if let Err(error) = api.cancel_run(run_id).await {
-        return Cleanup::Failed(format!("cancel request failed: {error}"));
+        return cancel_error_cleanup(api, run_id, &error).await;
     }
     let deadline = Instant::now() + CANCEL_TIMEOUT;
     for _ in 0..CANCEL_POLL_ATTEMPTS {
@@ -124,6 +124,17 @@ pub(super) async fn cancel_run(api: &dyn GitHubApi, run_id: u64, interval: Durat
         tokio::time::sleep(interval.min(remaining)).await;
     }
     Cleanup::Failed("run did not report completion after cancellation".to_owned())
+}
+
+async fn cancel_error_cleanup(
+    api: &dyn GitHubApi,
+    run_id: u64,
+    error: &crate::github::GitHubError,
+) -> Cleanup {
+    match api.get_run(run_id).await {
+        Ok(run) if run.status.as_deref() == Some("completed") => completed_cleanup(&run),
+        _ => Cleanup::Failed(format!("cancel request failed: {error}")),
+    }
 }
 
 fn completed_cleanup(run: &WorkflowRun) -> Cleanup {

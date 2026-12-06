@@ -65,6 +65,10 @@ async fn a_publishing_job_that_is_not_skipped_fails(mut captured: Captured) {
         Ok(jobs)
     });
 
+    captured
+        .api
+        .expect_list_artifacts()
+        .returning(|_| Ok(Vec::new()));
     let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
@@ -87,6 +91,10 @@ async fn a_missing_matrix_build_fails_and_lists_the_jobs(mut captured: Captured)
         Ok(jobs)
     });
 
+    captured
+        .api
+        .expect_list_artifacts()
+        .returning(|_| Ok(Vec::new()));
     let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
@@ -114,6 +122,10 @@ async fn a_failed_policy_job_fails(mut captured: Captured) {
         Ok(jobs)
     });
 
+    captured
+        .api
+        .expect_list_artifacts()
+        .returning(|_| Ok(Vec::new()));
     let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
@@ -123,6 +135,46 @@ async fn a_failed_policy_job_fails(mut captured: Captured) {
             .notes
             .iter()
             .any(|note| note.contains("assert-dry-run-policy"))
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_failed_policy_still_reports_unexpected_artefacts(mut captured: Captured) {
+    expect_completed_run(&mut captured.api, Arc::clone(&captured.store), "success");
+    captured.api.expect_list_jobs().returning(|_| {
+        let mut jobs = passing_jobs();
+        if let Some(policy) = jobs
+            .iter_mut()
+            .find(|job| job.name == "assert-dry-run-policy")
+        {
+            policy.conclusion = Some("failure".to_owned());
+        }
+        Ok(jobs)
+    });
+    captured.api.expect_list_artifacts().returning(|_| {
+        Ok(vec![Artifact {
+            id: 9,
+            name: "comenq-amd64".to_owned(),
+        }])
+    });
+
+    let outcome = run(&config(), &captured.api).await;
+
+    assert_eq!(outcome.status, ExitStatus::Failure);
+    assert!(
+        outcome
+            .report
+            .notes
+            .iter()
+            .any(|note| note.contains("assert-dry-run-policy"))
+    );
+    assert!(
+        outcome
+            .report
+            .notes
+            .iter()
+            .any(|note| note.contains("9 (comenq-amd64)"))
     );
 }
 
@@ -162,6 +214,10 @@ async fn a_failed_run_fails_without_cancelling_a_completed_run(mut captured: Cap
         .expect_list_jobs()
         .returning(|_| Ok(passing_jobs()));
 
+    captured
+        .api
+        .expect_list_artifacts()
+        .returning(|_| Ok(Vec::new()));
     let outcome = run(&config(), &captured.api).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);

@@ -75,11 +75,19 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
             interrupted: owned.is_interrupted(),
         };
     }
-    if let Err(detail) = validate_run(config, &observation, &mut report) {
-        return support::fail(report, detail);
-    }
-    if let Err(detail) = check_artifacts(api, owned.run_id(), &mut report).await {
-        return support::fail(report, detail);
+    let validation = validate_run(config, &observation, &mut report);
+    let artefacts = check_artifacts(api, owned.run_id(), &mut report).await;
+    match (validation, artefacts) {
+        (Ok(()), Ok(())) => {}
+        (Err(detail), Ok(())) | (Ok(()), Err(detail)) => {
+            return support::fail(report, detail);
+        }
+        (Err(validation), Err(artefacts)) => {
+            return support::fail(
+                report,
+                format!("{validation}; artefact check failed: {artefacts}"),
+            );
+        }
     }
     ScenarioOutcome {
         report,

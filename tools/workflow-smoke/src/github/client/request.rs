@@ -90,7 +90,7 @@ pub(super) fn retry_after_delay(headers: &http::HeaderMap) -> Option<Duration> {
 
 pub(super) fn parse_reset_delay(value: &str, now: DateTime<Utc>) -> Option<Duration> {
     let reset = value.trim().parse::<i64>().ok()?;
-    let seconds = reset.checked_sub(now.timestamp())?;
+    let seconds = reset.saturating_sub(now.timestamp()).max(0);
     u64::try_from(seconds).ok().map(Duration::from_secs)
 }
 
