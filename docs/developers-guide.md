@@ -519,6 +519,39 @@ runner checks read its workflow YAML. The GitHub workflow
 `.github/workflows/workflow-smoke.yml` is manual-only and performs that
 checkout for a CI-hosted run.
 
+### Harness options and environment
+
+Every option has an environment fallback except `--repo`, which must be named
+explicitly so a stray variable cannot point a live dispatch at another
+repository. `COMENQ_SMOKE_LIVE` and the token variables have no flags.
+
+| Flag                      | Environment                          | Default             | Purpose                                                   |
+| ------------------------- | ------------------------------------ | ------------------- | --------------------------------------------------------- |
+| `--repo OWNER/NAME`       | none                                 | none, required      | Repository to dispatch against                            |
+| `--scenario`              | `COMENQ_SMOKE_SCENARIO`              | `all`               | `all`, `delayed-comment`, or `release-dry-run`            |
+| `--ref`                   | `COMENQ_SMOKE_REF`                   | `main`              | Branch or tag to dispatch from                            |
+| `--pr-number`             | `COMENQ_SMOKE_PR_NUMBER`             | none                | Pull request for the delayed-comment scenario             |
+| `--delay-minutes`         | `COMENQ_SMOKE_DELAY_MINUTES`         | `1`                 | Requested wait, at most 340 minutes                       |
+| `--comment-mode`          | `COMENQ_SMOKE_COMMENT_MODE`          | `false`             | Post and delete a real comment; takes an explicit boolean |
+| `--expected-label-prefix` | `COMENQ_SMOKE_EXPECTED_LABEL_PREFIX` | none                | Require every assigned label to carry this prefix         |
+| `--queue-timeout-minutes` | `COMENQ_SMOKE_QUEUE_TIMEOUT_MINUTES` | `15`                | How long a job may stay queued without a runner           |
+| `--run-timeout-minutes`   | `COMENQ_SMOKE_RUN_TIMEOUT_MINUTES`   | `60`                | Whole-run budget                                          |
+| `--poll-interval-seconds` | `COMENQ_SMOKE_POLL_INTERVAL_SECONDS` | `10`                | Poll cadence                                              |
+| `--workflow-dir`          | `COMENQ_SMOKE_WORKFLOW_DIR`          | `.github/workflows` | Checkout directory the runner checks read                 |
+| none                      | `COMENQ_SMOKE_LIVE`                  | none                | Must be `1`; the harness refuses to run otherwise         |
+| none                      | `GH_TOKEN`, then `GITHUB_TOKEN`      | none, required      | Token used for every GitHub API call                      |
+
+### Workflow inputs
+
+`delayed-pr-comment.yml` accepts `pr_number`, `delay_minutes`, and `message`
+(required), plus two optional inputs. `dry_run` (boolean, default `false`)
+skips the comment step and writes the planned comment to the step summary
+instead. `correlation_id` (string, default empty) changes the run title to
+`delayed-pr-comment [<id>]`; the harness uses that token to find the run it
+dispatched. `release-dry-run.yml` accepts the same optional `correlation_id`,
+which changes its run title to `Release Dry Run [<id>]`; without it the title
+falls back to the pull-request title or ref name.
+
 ### Delayed comment and release dry runs
 
 The delayed-comment scenario waits for the requested delay and, by default,

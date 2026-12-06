@@ -1207,6 +1207,19 @@ Release via `softprops/action-gh-release`, preserving the manual review gate
 that existed in the GoReleaser-based flow. macOS support remains deferred, so
 the workflow targets Linux only.
 
+The publishing and artefact-upload jobs each require the metadata job's
+`dry_run` output to be false, independently of the `should_publish` and
+`should_upload_workflow_artifacts` outputs, so a caller cannot publish or
+upload merely by asking to. `release-dry-run.yml` calls the reusable workflow
+with `dry-run: true` and `publish: false` and adds the `assert-dry-run-policy`
+job. That job needs the reusable call, runs without any permissions, and fails
+unless the three outputs report `dry_run: true`, `should_publish: false`, and
+`should_upload_workflow_artifacts: false`. The delayed-comment path, by
+contrast, is a local job in `delayed-pr-comment.yml` rather than a shared
+reusable workflow, so the live smoke harness can verify the runner declaration,
+dry-run switch, and wait duration from this repository's own YAML. ADR-0002
+records that boundary and the harness's opt-in, manual-only scope.
+
 ## Section 5: Complete Source Code and Project Manifest
 
 This final section provides the complete source code and project configuration,
