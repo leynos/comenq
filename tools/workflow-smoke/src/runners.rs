@@ -58,19 +58,29 @@ impl DeclaredWorkflow {
         root: &Path,
         workflow: &Path,
     ) -> Result<Self, RunnerError> {
+        let loader = Loader { source, root };
         let mut declared = Self::default();
-        declared.collect(source, root, workflow, "")?;
+        loader.collect(&mut declared, workflow, "")?;
         Ok(declared)
     }
+}
 
+/// Reads one checkout's workflow tree, following local reusable callees.
+struct Loader<'a> {
+    /// The workflow document source.
+    source: &'a dyn WorkflowSource,
+    /// The checkout root that local callee paths resolve against.
+    root: &'a Path,
+}
+
+impl Loader<'_> {
     fn collect(
-        &mut self,
-        source: &dyn WorkflowSource,
-        root: &Path,
+        &self,
+        declared: &mut DeclaredWorkflow,
         path: &Path,
         prefix: &str,
     ) -> Result<(), RunnerError> {
-        let text = source.read(path).map_err(|source| RunnerError::Read {
+        let text = self.source.read(path).map_err(|source| RunnerError::Read {
             path: path.to_path_buf(),
             source,
         })?;
@@ -94,14 +104,14 @@ impl DeclaredWorkflow {
             let full_name = qualify(prefix, name);
             if let Some(uses) = job.get("uses").and_then(Value::as_str) {
                 if let Some(relative) = uses.strip_prefix("./") {
-                    let callee = root.join(relative);
-                    self.collect(source, root, &callee, &full_name)?;
+                    let callee = self.root.join(relative);
+                    self.collect(declared, &callee, &full_name)?;
                 }
                 continue;
             }
             let labels =
                 parse_runs_on(job.get("runs-on")).map_err(|error| error.into_runner(&full_name))?;
-            self.jobs.push(DeclaredJob {
+            declared.jobs.push(DeclaredJob {
                 name: full_name,
                 labels,
             });
