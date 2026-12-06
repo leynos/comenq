@@ -12,7 +12,18 @@ use std::{
 
 use crate::github::Job;
 
-use super::{DeclaredJob, DeclaredWorkflow, RunnerError, verify};
+use super::{DeclaredJob, DeclaredWorkflow, RunnerError, WorkflowSource, verify};
+
+/// The file-system source the declaration tests read fixtures through.
+struct FsSource;
+
+impl WorkflowSource for FsSource {
+    fn read(&self, path: &Path) -> std::io::Result<String> {
+        std::fs::read_to_string(path)
+    }
+}
+
+const SOURCE: FsSource = FsSource;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -59,7 +70,8 @@ fn loads_a_literal_label() {
         "one.yml",
         "jobs:\n  build:\n    runs-on: ubuntu-latest\n",
     );
-    let declared = DeclaredWorkflow::load(root.path(), &path).expect("the workflow parses");
+    let declared =
+        DeclaredWorkflow::load(&SOURCE, root.path(), &path).expect("the workflow parses");
     assert_eq!(declared.jobs.len(), 1);
     assert_eq!(declared.jobs.first().expect("one job").name, "build");
     assert_eq!(
@@ -76,7 +88,8 @@ fn loads_a_label_sequence() {
         "two.yml",
         "jobs:\n  build:\n    runs-on: [self-hosted, linux, x64]\n",
     );
-    let declared = DeclaredWorkflow::load(root.path(), &path).expect("the workflow parses");
+    let declared =
+        DeclaredWorkflow::load(&SOURCE, root.path(), &path).expect("the workflow parses");
     assert_eq!(
         declared.jobs.first().expect("one job").labels,
         BTreeSet::from([
@@ -95,7 +108,8 @@ fn rejects_an_expression_runs_on() {
         "expr.yml",
         "jobs:\n  build:\n    runs-on: ${{ matrix.os }}\n",
     );
-    let error = DeclaredWorkflow::load(root.path(), &path).expect_err("an expression is refused");
+    let error =
+        DeclaredWorkflow::load(&SOURCE, root.path(), &path).expect_err("an expression is refused");
     assert!(matches!(error, RunnerError::UnsupportedRunsOn { .. }));
 }
 
@@ -107,7 +121,8 @@ fn rejects_a_missing_runs_on() {
         "missing.yml",
         "jobs:\n  build:\n    steps: []\n",
     );
-    let error = DeclaredWorkflow::load(root.path(), &path).expect_err("runs-on is mandatory");
+    let error =
+        DeclaredWorkflow::load(&SOURCE, root.path(), &path).expect_err("runs-on is mandatory");
     assert!(matches!(error, RunnerError::MissingRunsOn { .. }));
 }
 
@@ -124,7 +139,8 @@ fn collects_local_reusable_callees() {
         "caller.yml",
         "jobs:\n  release:\n    uses: ./.github/workflows/callee.yml\n  policy:\n    runs-on: ubuntu-latest\n",
     );
-    let declared = DeclaredWorkflow::load(root.path(), &caller).expect("the workflow parses");
+    let declared =
+        DeclaredWorkflow::load(&SOURCE, root.path(), &caller).expect("the workflow parses");
     let names: Vec<&str> = declared.jobs.iter().map(|job| job.name.as_str()).collect();
     assert_eq!(
         names,
@@ -266,7 +282,8 @@ fn the_real_release_dry_run_workflow_is_understood() {
         .join(".github")
         .join("workflows")
         .join("release-dry-run.yml");
-    let declared = DeclaredWorkflow::load(&root, &path).expect("the repository workflow parses");
+    let declared =
+        DeclaredWorkflow::load(&SOURCE, &root, &path).expect("the repository workflow parses");
     let names: Vec<&str> = declared.jobs.iter().map(|job| job.name.as_str()).collect();
     assert!(names.contains(&"release / metadata"), "{names:?}");
     assert!(

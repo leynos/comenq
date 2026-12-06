@@ -4,10 +4,13 @@
 //! be skipped and no comment may carry the token. Comment mode is explicit: it
 //! requires an open pull request labelled `workflow-smoke`, and it deletes the
 //! one token-bearing comment it created, confirming the deletion.
+//!
+//! The scenario is composed from three steps: a precondition check, a
+//! dispatch-and-poll step, and a completion step that verifies the run and
+//! removes the comment. Time and the correlation token arrive from
+//! [`super::ScenarioDeps`]; nothing here reads the clock or a random source.
 
-use chrono::{DateTime, Utc};
 use serde_json::json;
-use uuid::Uuid;
 
 use crate::{
     config::Config,
@@ -16,12 +19,13 @@ use crate::{
     run::{self, PollBudget, PollOutcome},
 };
 
-use super::{ScenarioOutcome, support};
+use super::{ScenarioDeps, ScenarioOutcome, support};
 
 mod verify;
 
 use verify::{
-    PreconditionError, check_comment_precondition, cleanup_after_cancel, verify_completed_run,
+    PreconditionError, check_comment_precondition, cleanup_after_cancel, cleanup_token_comment,
+    delete_verified_comment, verify_completed_run,
 };
 
 /// The dispatched workflow.
@@ -32,7 +36,7 @@ const SCENARIO: &str = "delayed-comment";
 const MESSAGE_PREFIX: &str = "workflow-smoke validation token:";
 
 /// Run the delayed-comment scenario.
-pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome {
+pub(crate) async fn run<'a>(config: &Config, deps: &'a ScenarioDeps<'a>) -> ScenarioOutcome {
     let Some(pr_number) = config.pr_number else {
         return support::failure_without_run(
             &support::ScenarioContext {
@@ -42,56 +46,42 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
             "no pull request was configured".to_owned(),
         );
     };
-    let dry_run = !config.comment_mode;
-    let token = format!("workflow-smoke-{}", Uuid::new_v4());
-    let context = support::ScenarioContext {
-        scenario: SCENARIO,
-        token: &token,
-    };
-    if !dry_run && let Err(error) = check_comment_precondition(api, pr_number).await {
-        return match error {
-            PreconditionError::Refused(detail) => support::refusal_without_run(&context, detail),
-            PreconditionError::Api(detail) => support::failure_without_run(&context, detail),
-        };
-    }
     let check = CommentCheck {
-        api,
+        api: deps.api,
         pr_number,
-        token: &token,
-        dispatched_at: Utc::now(),
-        dry_run,
+        token: deps.token,
+        dispatched_at: deps.dispatched_at,
+        dry_run: !config.comment_mode,
     };
-    let (owned, outcome) = match dispatch_and_poll(config, &check).await {
+    if let Some(refusal) = refuse_precondition(&check).await {
+        return refusal;
+    }
+    let (owned, outcome) = match dispatch_and_poll(config, deps, &check).await {
         Ok(result) => result,
         Err(failure) => return *failure,
     };
-    let observation = outcome.observation().clone();
-    let mut report = support::report_for(&context, &owned, &observation);
-    if let Some(status) = terminal_status(&outcome, &mut report) {
-        cleanup_after_cancel(&check, &owned, &mut report).await;
-        if let Some(note) = owned.interruption_note() {
-            report
-                .notes
-                .push(format!("the final observation failed: {note}"));
+    finish(config, deps, &check, owned, outcome).await
+}
+
+/// Refuse comment mode early when the pull request is closed or unlabelled.
+async fn refuse_precondition(check: &CommentCheck<'_>) -> Option<ScenarioOutcome> {
+    if check.dry_run {
+        return None;
+    }
+    let context = context_for(check);
+    match check_comment_precondition(check.api, check.pr_number).await {
+        Ok(()) => None,
+        Err(PreconditionError::Refused(detail)) => {
+            Some(support::refusal_without_run(&context, detail))
         }
-        return ScenarioOutcome {
-            report,
-            status,
-            interrupted: owned.is_interrupted(),
-        };
-    }
-    if let Err(detail) = verify_completed_run(config, &check, &observation, &mut report).await {
-        return support::fail(report, detail);
-    }
-    ScenarioOutcome {
-        report,
-        status: ExitStatus::Pass,
-        interrupted: false,
+        Err(PreconditionError::Api(detail)) => Some(support::failure_without_run(&context, detail)),
     }
 }
 
+/// Dispatch the workflow and follow the run the harness owns.
 async fn dispatch_and_poll<'a>(
     config: &Config,
+    deps: &'a ScenarioDeps<'a>,
     check: &CommentCheck<'a>,
 ) -> Result<(run::OwnedRun<'a>, PollOutcome), Box<ScenarioOutcome>> {
     let inputs = json!({
@@ -107,11 +97,8 @@ async fn dispatch_and_poll<'a>(
         token: check.token,
         budget: poll_budget(config),
     };
-    let context = support::ScenarioContext {
-        scenario: SCENARIO,
-        token: check.token,
-    };
-    let mut owned = match run::dispatch(check.api, spec, inputs).await {
+    let context = context_for(check);
+    let mut owned = match run::dispatch(check.api, spec, inputs, deps.dispatched_at).await {
         Ok(owned) => owned,
         Err(error) => {
             return Err(Box::new(support::failure_without_run(
@@ -132,6 +119,72 @@ async fn dispatch_and_poll<'a>(
     Ok((owned, outcome))
 }
 
+/// Turn a finished poll into a verified pass or a typed failure.
+async fn finish<'a>(
+    config: &Config,
+    deps: &'a ScenarioDeps<'a>,
+    check: &CommentCheck<'a>,
+    owned: run::OwnedRun<'a>,
+    outcome: PollOutcome,
+) -> ScenarioOutcome {
+    let observation = outcome.observation().clone();
+    let mut report = support::report_for(&context_for(check), &owned, &observation);
+    if let Some(status) = terminal_status(&outcome, &mut report) {
+        cleanup_after_cancel(check, &owned, &mut report).await;
+        if let Some(note) = owned.interruption_note() {
+            report
+                .notes
+                .push(format!("the final observation failed: {note}"));
+        }
+        return ScenarioOutcome {
+            report,
+            status,
+            interrupted: owned.is_interrupted(),
+        };
+    }
+    let comment = match verify_completed_run(
+        config,
+        deps.workflows,
+        check,
+        &observation,
+        &mut report,
+    )
+    .await
+    {
+        Ok(comment) => comment,
+        Err(detail) => {
+            // A dry run that left a comment is evidence of a workflow fault;
+            // leave it in place. Comment mode is responsible for its comment.
+            let detail = if check.dry_run {
+                detail
+            } else {
+                match cleanup_token_comment(check, &mut report).await {
+                    Ok(()) => detail,
+                    Err(cleanup) => format!("{detail}; cleanup also failed: {cleanup}"),
+                }
+            };
+            return support::fail(report, detail);
+        }
+    };
+    if let Some(comment_id) = comment
+        && let Err(detail) = delete_verified_comment(check, comment_id, &mut report).await
+    {
+        return support::fail(report, detail);
+    }
+    ScenarioOutcome {
+        report,
+        status: ExitStatus::Pass,
+        interrupted: false,
+    }
+}
+
+fn context_for<'a>(check: &'a CommentCheck<'_>) -> support::ScenarioContext<'a> {
+    support::ScenarioContext {
+        scenario: SCENARIO,
+        token: check.token,
+    }
+}
+
 /// The inputs comment-mode verification needs after the run completes.
 struct CommentCheck<'a> {
     /// The GitHub API.
@@ -141,7 +194,7 @@ struct CommentCheck<'a> {
     /// The correlation token.
     token: &'a str,
     /// When the dispatch was requested.
-    dispatched_at: DateTime<Utc>,
+    dispatched_at: chrono::DateTime<chrono::Utc>,
     /// Whether the run requested the workflow's dry run.
     dry_run: bool,
 }
@@ -184,3 +237,5 @@ mod test_support;
 mod tests;
 #[cfg(test)]
 mod timeout_tests;
+#[cfg(test)]
+mod verification_tests;

@@ -9,7 +9,7 @@
 
 use std::{future::Future, time::Duration};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use thiserror::Error;
 use tokio::time::Instant;
 
@@ -229,6 +229,9 @@ pub(crate) struct DispatchSpec<'a> {
 
 /// Dispatch a workflow and return the run this harness owns.
 ///
+/// `dispatched_at` bounds the run listing that locates an accepted dispatch;
+/// the caller supplies it so tests can fix the cut-off.
+///
 /// # Errors
 ///
 /// Returns a [`RunError`] when dispatch fails, the returned run does not carry
@@ -237,8 +240,8 @@ pub(crate) async fn dispatch<'a>(
     api: &'a dyn GitHubApi,
     spec: DispatchSpec<'_>,
     inputs: serde_json::Value,
+    dispatched_at: DateTime<Utc>,
 ) -> Result<OwnedRun<'a>, RunError> {
-    let dispatched_at = Utc::now();
     match api
         .dispatch_workflow(spec.workflow, spec.git_ref, inputs)
         .await?
@@ -276,7 +279,7 @@ pub(crate) async fn dispatch<'a>(
 async fn discover_run<'a>(
     api: &'a dyn GitHubApi,
     spec: &DispatchSpec<'_>,
-    dispatched_at: chrono::DateTime<Utc>,
+    dispatched_at: DateTime<Utc>,
 ) -> Result<OwnedRun<'a>, RunError> {
     let deadline = Instant::now() + spec.budget.queue_timeout;
     let filter = RunFilter {

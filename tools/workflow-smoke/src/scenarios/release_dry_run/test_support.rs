@@ -11,12 +11,14 @@ use std::{
     time::Duration,
 };
 
+use chrono::{TimeZone, Utc};
 use mockall::predicate::eq;
 use rstest::fixture;
 
 use crate::{
     config::{Config, ScenarioSelection},
-    github::{DispatchOutcome, Job, MockGitHubApi, WorkflowRun},
+    github::{DispatchOutcome, GitHubApi, Job, MockGitHubApi, WorkflowRun},
+    scenarios::{FsWorkflowSource, ScenarioDeps},
 };
 
 /// A mock client whose dispatch captures the scenario's correlation token.
@@ -41,6 +43,22 @@ fn root() -> PathBuf {
         .nth(2)
         .expect("the crate lives two levels below the repository root")
         .to_path_buf()
+}
+
+/// The fixed correlation token the scenario tests inject.
+pub(super) const TOKEN: &str = "smoke-token";
+
+/// Build the injected dependencies for one scenario test.
+pub(super) fn deps<'a>(api: &'a dyn GitHubApi) -> ScenarioDeps<'a> {
+    ScenarioDeps {
+        api,
+        workflows: &FsWorkflowSource,
+        token: TOKEN,
+        dispatched_at: Utc
+            .with_ymd_and_hms(2026, 12, 6, 10, 30, 0)
+            .single()
+            .expect("valid timestamp"),
+    }
 }
 
 pub(super) fn config() -> Config {

@@ -15,7 +15,7 @@ use serde_json::json;
 
 use crate::github::{DispatchOutcome, GitHubError, MockGitHubApi, RunFilter};
 
-use super::test_support::{budget, run};
+use super::test_support::{budget, now, run};
 use super::{DispatchSpec, RunError, dispatch};
 
 #[tokio::test]
@@ -42,9 +42,37 @@ async fn returned_run_details_are_verified_by_title() {
             budget: budget(20, 60),
         },
         json!({}),
+        now(),
     )
     .await
     .expect("the run is correlated");
+
+    assert_eq!(owned.run_id(), 7);
+}
+
+#[tokio::test]
+async fn a_204_dispatch_filters_runs_from_the_supplied_time() {
+    let dispatched_at = now();
+    let mut api = MockGitHubApi::new();
+    api.expect_dispatch_workflow()
+        .returning(|_, _, _| Ok(DispatchOutcome::Accepted));
+    api.expect_list_runs()
+        .withf(move |_, created_at| *created_at == dispatched_at)
+        .returning(|_, _| Ok(vec![run("queued", None, "Release Dry Run [smoke-token]")]));
+
+    let owned = dispatch(
+        &api,
+        DispatchSpec {
+            workflow: "release-dry-run.yml",
+            git_ref: "main",
+            token: "smoke-token",
+            budget: budget(20, 60),
+        },
+        json!({}),
+        dispatched_at,
+    )
+    .await
+    .expect("the supplied cut-off locates the run");
 
     assert_eq!(owned.run_id(), 7);
 }
@@ -81,6 +109,7 @@ async fn a_verification_failure_cancels_the_returned_run() {
             budget: budget(20, 60),
         },
         json!({}),
+        now(),
     )
     .await
     .err()
@@ -122,6 +151,7 @@ async fn a_mismatched_title_cancels_the_returned_run() {
             budget: budget(20, 60),
         },
         json!({}),
+        now(),
     )
     .await
     .err()
@@ -164,6 +194,7 @@ async fn a_204_dispatch_locates_the_single_matching_run() {
             budget: budget(20, 60),
         },
         json!({}),
+        now(),
     )
     .await
     .expect("the matching run is found");
@@ -188,6 +219,7 @@ async fn a_204_dispatch_without_a_match_is_rejected() {
             budget: budget(20, 60),
         },
         json!({}),
+        now(),
     )
     .await
     .err()
@@ -220,6 +252,7 @@ async fn a_204_dispatch_waits_for_the_run_to_appear() {
             budget: budget(20, 60),
         },
         json!({}),
+        now(),
     )
     .await
     .expect("the run appears after one retry");
@@ -250,6 +283,7 @@ async fn a_204_dispatch_with_two_matches_is_rejected() {
             budget: budget(20, 60),
         },
         json!({}),
+        now(),
     )
     .await
     .err()

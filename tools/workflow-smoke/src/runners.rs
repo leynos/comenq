@@ -16,6 +16,20 @@ use thiserror::Error;
 
 use crate::github::Job;
 
+/// A source of workflow documents.
+///
+/// The live harness reads the checkout that was dispatched; tests can supply
+/// canned documents. Keeping the file-system call behind this port leaves the
+/// declaration parser pure enough to test without a checkout.
+pub(crate) trait WorkflowSource {
+    /// Read the text of the workflow at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error when the document cannot be read.
+    fn read(&self, path: &Path) -> std::io::Result<String>;
+}
+
 /// A declared job and the labels it requests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeclaredJob {
@@ -39,14 +53,24 @@ impl DeclaredWorkflow {
     ///
     /// Returns a [`RunnerError`] when a file cannot be read or parsed, a job
     /// has no literal `runs-on`, or a local callee is missing.
-    pub(crate) fn load(root: &Path, workflow: &Path) -> Result<Self, RunnerError> {
+    pub(crate) fn load(
+        source: &dyn WorkflowSource,
+        root: &Path,
+        workflow: &Path,
+    ) -> Result<Self, RunnerError> {
         let mut declared = Self::default();
-        declared.collect(root, workflow, "")?;
+        declared.collect(source, root, workflow, "")?;
         Ok(declared)
     }
 
-    fn collect(&mut self, root: &Path, path: &Path, prefix: &str) -> Result<(), RunnerError> {
-        let text = std::fs::read_to_string(path).map_err(|source| RunnerError::Read {
+    fn collect(
+        &mut self,
+        source: &dyn WorkflowSource,
+        root: &Path,
+        path: &Path,
+        prefix: &str,
+    ) -> Result<(), RunnerError> {
+        let text = source.read(path).map_err(|source| RunnerError::Read {
             path: path.to_path_buf(),
             source,
         })?;
@@ -71,7 +95,7 @@ impl DeclaredWorkflow {
             if let Some(uses) = job.get("uses").and_then(Value::as_str) {
                 if let Some(relative) = uses.strip_prefix("./") {
                     let callee = root.join(relative);
-                    self.collect(root, &callee, &full_name)?;
+                    self.collect(source, root, &callee, &full_name)?;
                 }
                 continue;
             }

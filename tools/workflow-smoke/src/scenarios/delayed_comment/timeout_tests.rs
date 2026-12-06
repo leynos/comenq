@@ -19,7 +19,7 @@ use crate::{
 
 use super::run;
 use super::test_support::{
-    capture_token, completed_run, config, expect_completed_run, job, token_comment,
+    capture_token, completed_run, config, deps, expect_completed_run, job, token_comment,
 };
 
 #[tokio::test]
@@ -41,7 +41,7 @@ async fn a_polling_error_preserves_the_owned_run() {
         }
     });
 
-    let outcome = run(&config(1, false), &api).await;
+    let outcome = run(&config(1, false), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert_eq!(outcome.report.run_id, 7);
@@ -111,7 +111,7 @@ async fn comment_mode_cleans_up_after_a_queue_timeout() {
             Ok(())
         });
 
-    let outcome = run(&config(1, true), &api).await;
+    let outcome = run(&config(1, true), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::RunnerUnavailable);
     assert_eq!(
@@ -176,7 +176,7 @@ async fn comment_mode_cleans_up_after_terminal_completion() {
             Ok(())
         });
 
-    let outcome = run(&config(1, true), &api).await;
+    let outcome = run(&config(1, true), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::RunnerUnavailable);
     assert_eq!(
@@ -231,7 +231,7 @@ async fn comment_mode_cleans_up_after_a_polling_error() {
             Ok(())
         });
 
-    let outcome = run(&config(1, true), &api).await;
+    let outcome = run(&config(1, true), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert_eq!(
@@ -252,7 +252,7 @@ async fn a_runner_label_mismatch_fails() {
         Ok(vec![observed])
     });
 
-    let outcome = run(&config(1, false), &api).await;
+    let outcome = run(&config(1, false), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -276,7 +276,7 @@ async fn a_dispatch_error_fails_before_a_run_exists() {
         })
     });
 
-    let outcome = run(&config(1, false), &api).await;
+    let outcome = run(&config(1, false), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert_eq!(outcome.report.run_id, 0);

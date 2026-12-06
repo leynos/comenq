@@ -20,7 +20,7 @@ use crate::{
 
 use super::run;
 use super::test_support::{
-    capture_token, completed_run, config, expect_completed_run, job, token_comment,
+    capture_token, completed_run, config, deps, expect_completed_run, job, token_comment,
 };
 
 #[tokio::test]
@@ -34,7 +34,7 @@ async fn a_dry_run_passes_with_a_skipped_comment_step() {
     api.expect_list_issue_comments()
         .returning(|_, _| Ok(Vec::new()));
 
-    let outcome = run(&config(1, false), &api).await;
+    let outcome = run(&config(1, false), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Pass);
     assert!(
@@ -60,7 +60,7 @@ async fn a_wait_outside_the_tolerance_fails(#[case] wait_minutes: i64) {
     api.expect_list_issue_comments()
         .returning(|_, _| Ok(Vec::new()));
 
-    let outcome = run(&config(1, false), &api).await;
+    let outcome = run(&config(1, false), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -86,7 +86,7 @@ async fn a_dry_run_that_leaves_a_token_comment_fails() {
         Ok(vec![token_comment(5, &token)])
     });
 
-    let outcome = run(&config(1, false), &api).await;
+    let outcome = run(&config(1, false), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -107,7 +107,7 @@ async fn a_failed_run_fails_without_cancelling_a_completed_run() {
     api.expect_list_jobs()
         .returning(|_| Ok(vec![job("skipped", 1)]));
 
-    let outcome = run(&config(1, false), &api).await;
+    let outcome = run(&config(1, false), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -151,7 +151,7 @@ async fn a_queue_timeout_reports_an_unavailable_runner() {
         }])
     });
 
-    let outcome = run(&config(1, false), &api).await;
+    let outcome = run(&config(1, false), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::RunnerUnavailable);
     assert_eq!(outcome.report.cleanup, vec!["cancelled".to_owned()]);
@@ -168,7 +168,7 @@ async fn comment_mode_refuses_a_closed_pull_request() {
         })
     });
 
-    let outcome = run(&config(1, true), &api).await;
+    let outcome = run(&config(1, true), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Config);
     assert!(
@@ -191,7 +191,7 @@ async fn comment_mode_refuses_an_unlabelled_pull_request() {
         })
     });
 
-    let outcome = run(&config(1, true), &api).await;
+    let outcome = run(&config(1, true), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Config);
     assert!(
@@ -215,7 +215,7 @@ async fn comment_mode_reports_an_api_failure_as_a_failure() {
         })
     });
 
-    let outcome = run(&config(1, true), &api).await;
+    let outcome = run(&config(1, true), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -269,7 +269,7 @@ async fn comment_mode_deletes_only_the_token_comment() {
             Ok(())
         });
 
-    let outcome = run(&config(1, true), &api).await;
+    let outcome = run(&config(1, true), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Pass);
     assert_eq!(outcome.report.cleanup, vec!["deleted comment 5".to_owned()]);
@@ -296,7 +296,7 @@ async fn comment_mode_rejects_two_token_comments() {
         Ok(vec![token_comment(5, &token), token_comment(6, &token)])
     });
 
-    let outcome = run(&config(1, true), &api).await;
+    let outcome = run(&config(1, true), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -344,7 +344,7 @@ async fn comment_mode_cleans_up_when_validation_fails() {
             Ok(())
         });
 
-    let outcome = run(&config(1, true), &api).await;
+    let outcome = run(&config(1, true), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(

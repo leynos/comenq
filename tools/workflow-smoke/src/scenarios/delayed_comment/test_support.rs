@@ -16,7 +16,8 @@ use mockall::predicate::eq;
 
 use crate::{
     config::{Config, ScenarioSelection},
-    github::{DispatchOutcome, IssueComment, Job, MockGitHubApi, Step, WorkflowRun},
+    github::{DispatchOutcome, GitHubApi, IssueComment, Job, MockGitHubApi, Step, WorkflowRun},
+    scenarios::{FsWorkflowSource, ScenarioDeps},
 };
 
 pub(super) fn root() -> PathBuf {
@@ -44,10 +45,40 @@ pub(super) fn config(delay_minutes: u32, comment_mode: bool) -> Config {
     }
 }
 
+/// The fixed correlation token the scenario tests inject.
+pub(super) const TOKEN: &str = "smoke-token";
+
+/// Build the injected dependencies for one scenario test.
+pub(super) fn deps<'a>(api: &'a dyn GitHubApi) -> ScenarioDeps<'a> {
+    ScenarioDeps {
+        api,
+        workflows: &FsWorkflowSource,
+        token: TOKEN,
+        dispatched_at: start(),
+    }
+}
+
 pub(super) fn start() -> chrono::DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 12, 6, 10, 30, 0)
         .single()
         .expect("the fixture timestamp is valid")
+}
+
+/// A report with no evidence, for direct verification tests.
+pub(super) fn empty_report() -> crate::report::ScenarioReport {
+    crate::report::ScenarioReport {
+        scenario: "delayed-comment".to_owned(),
+        token: TOKEN.to_owned(),
+        run_id: 7,
+        html_url: None,
+        status: "completed".to_owned(),
+        conclusion: "success".to_owned(),
+        jobs: Vec::new(),
+        skipped_jobs: Vec::new(),
+        failed_steps: Vec::new(),
+        cleanup: Vec::new(),
+        notes: Vec::new(),
+    }
 }
 
 pub(super) fn step(name: &str, conclusion: &str, minutes: i64) -> Step {

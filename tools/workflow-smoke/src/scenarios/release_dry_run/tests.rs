@@ -20,7 +20,7 @@ use crate::{
 
 use super::run;
 use super::test_support::{
-    Captured, captured, completed_run, config, expect_completed_run, passing_jobs,
+    Captured, captured, completed_run, config, deps, expect_completed_run, passing_jobs,
 };
 
 #[rstest]
@@ -36,7 +36,7 @@ async fn a_well_formed_dry_run_passes(mut captured: Captured) {
         .expect_list_artifacts()
         .returning(|_| Ok(Vec::new()));
 
-    let outcome = run(&config(), &captured.api).await;
+    let outcome = run(&config(), &deps(&captured.api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Pass);
     assert_eq!(
@@ -69,7 +69,7 @@ async fn a_publishing_job_that_is_not_skipped_fails(mut captured: Captured) {
         .api
         .expect_list_artifacts()
         .returning(|_| Ok(Vec::new()));
-    let outcome = run(&config(), &captured.api).await;
+    let outcome = run(&config(), &deps(&captured.api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -95,7 +95,7 @@ async fn a_missing_matrix_build_fails_and_lists_the_jobs(mut captured: Captured)
         .api
         .expect_list_artifacts()
         .returning(|_| Ok(Vec::new()));
-    let outcome = run(&config(), &captured.api).await;
+    let outcome = run(&config(), &deps(&captured.api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -126,7 +126,7 @@ async fn a_failed_policy_job_fails(mut captured: Captured) {
         .api
         .expect_list_artifacts()
         .returning(|_| Ok(Vec::new()));
-    let outcome = run(&config(), &captured.api).await;
+    let outcome = run(&config(), &deps(&captured.api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -159,7 +159,7 @@ async fn a_failed_policy_still_reports_unexpected_artefacts(mut captured: Captur
         }])
     });
 
-    let outcome = run(&config(), &captured.api).await;
+    let outcome = run(&config(), &deps(&captured.api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -193,7 +193,7 @@ async fn an_unexpected_artefact_fails_and_names_it(mut captured: Captured) {
         }])
     });
 
-    let outcome = run(&config(), &captured.api).await;
+    let outcome = run(&config(), &deps(&captured.api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -218,7 +218,7 @@ async fn a_failed_run_fails_without_cancelling_a_completed_run(mut captured: Cap
         .api
         .expect_list_artifacts()
         .returning(|_| Ok(Vec::new()));
-    let outcome = run(&config(), &captured.api).await;
+    let outcome = run(&config(), &deps(&captured.api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert!(
@@ -251,7 +251,7 @@ async fn a_polling_error_preserves_the_owned_run(mut captured: Captured) {
         }
     });
 
-    let outcome = run(&config(), &captured.api).await;
+    let outcome = run(&config(), &deps(&captured.api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert_eq!(outcome.report.run_id, 7);
@@ -299,7 +299,7 @@ async fn a_queue_timeout_reports_an_unavailable_runner(mut captured: Captured) {
         }])
     });
 
-    let outcome = run(&config(), &captured.api).await;
+    let outcome = run(&config(), &deps(&captured.api)).await;
 
     assert_eq!(outcome.status, ExitStatus::RunnerUnavailable);
     assert_eq!(outcome.report.cleanup, vec!["cancelled".to_owned()]);
@@ -317,7 +317,7 @@ async fn a_dispatch_error_fails_before_a_run_exists() {
         })
     });
 
-    let outcome = run(&config(), &api).await;
+    let outcome = run(&config(), &deps(&api)).await;
 
     assert_eq!(outcome.status, ExitStatus::Failure);
     assert_eq!(outcome.report.run_id, 0);

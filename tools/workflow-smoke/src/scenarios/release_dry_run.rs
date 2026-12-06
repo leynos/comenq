@@ -7,17 +7,16 @@
 //! place as evidence.
 
 use serde_json::json;
-use uuid::Uuid;
 
 use crate::{
     config::Config,
     github::{GitHubApi, Job},
     report::{ExitStatus, ScenarioReport},
     run::{self, Observation, PollBudget, PollOutcome},
-    runners::{self, DeclaredWorkflow},
+    runners::{self, DeclaredWorkflow, WorkflowSource},
 };
 
-use super::{ScenarioOutcome, support};
+use super::{ScenarioDeps, ScenarioOutcome, support};
 
 /// The dispatched workflow.
 const WORKFLOW: &str = "release-dry-run.yml";
@@ -35,20 +34,19 @@ const BUILD_PREFIX: &str = "release / Build ";
 const EXPECTED_BUILDS: usize = 4;
 
 /// Run the release dry-run scenario.
-pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome {
-    let token = format!("workflow-smoke-{}", Uuid::new_v4());
+pub(crate) async fn run<'a>(config: &Config, deps: &'a ScenarioDeps<'a>) -> ScenarioOutcome {
     let context = support::ScenarioContext {
         scenario: SCENARIO,
-        token: &token,
+        token: deps.token,
     };
-    let inputs = json!({"correlation_id": token});
+    let inputs = json!({"correlation_id": deps.token});
     let spec = run::DispatchSpec {
         workflow: WORKFLOW,
         git_ref: &config.git_ref,
-        token: &token,
+        token: deps.token,
         budget: poll_budget(config),
     };
-    let mut owned = match run::dispatch(api, spec, inputs).await {
+    let mut owned = match run::dispatch(deps.api, spec, inputs, deps.dispatched_at).await {
         Ok(owned) => owned,
         Err(error) => {
             return support::failure_without_run(&context, error.to_string());
@@ -75,8 +73,8 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
             interrupted: owned.is_interrupted(),
         };
     }
-    let validation = validate_run(config, &observation, &mut report);
-    let artefacts = check_artifacts(api, owned.run_id(), &mut report).await;
+    let validation = validate_run(config, deps.workflows, &observation, &mut report);
+    let artefacts = check_artifacts(deps.api, owned.run_id(), &mut report).await;
     match (validation, artefacts) {
         (Ok(()), Ok(())) => {}
         (Err(detail), Ok(())) | (Ok(()), Err(detail)) => {
@@ -98,13 +96,14 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
 
 fn validate_run(
     config: &Config,
+    workflows: &dyn WorkflowSource,
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
     if observation.conclusion() != "success" {
         return Err(format!("the run concluded {}", observation.conclusion()));
     }
-    verify_runners(config, observation, report)?;
+    verify_runners(config, workflows, observation, report)?;
     check_structure(&observation.jobs)
 }
 
@@ -167,10 +166,12 @@ fn terminal_status(outcome: &PollOutcome, report: &mut ScenarioReport) -> Option
 
 fn verify_runners(
     config: &Config,
+    workflows: &dyn WorkflowSource,
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
     let declared = DeclaredWorkflow::load(
+        workflows,
         &support::repo_root(config),
         &support::workflow_path(config, WORKFLOW),
     )

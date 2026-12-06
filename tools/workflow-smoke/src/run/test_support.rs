@@ -2,9 +2,18 @@
 
 use std::time::Duration;
 
+use chrono::{DateTime, TimeZone, Utc};
+
 use crate::github::{Job, WorkflowRun};
 
 use super::PollBudget;
+
+/// The fixed dispatch time the run tests inject.
+pub(super) fn now() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 6, 10, 30, 0)
+        .single()
+        .expect("the fixture timestamp is valid")
+}
 
 pub(super) fn run(status: &str, conclusion: Option<&str>, title: &str) -> WorkflowRun {
     WorkflowRun {

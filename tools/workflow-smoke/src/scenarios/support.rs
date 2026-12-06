@@ -14,8 +14,23 @@ use crate::{
 
 use super::ScenarioOutcome;
 
-/// How much shorter than the requested wait a measured wait may be.
+/// How much a measured wait may differ from the requested wait.
 pub(crate) const WAIT_TOLERANCE: Duration = Duration::from_secs(30);
+
+/// The inclusive bounds accepted for a wait of `delay_minutes`.
+pub(crate) fn wait_bounds(delay_minutes: u32) -> (Duration, Duration) {
+    let requested = Duration::from_secs(u64::from(delay_minutes) * 60);
+    (
+        requested.saturating_sub(WAIT_TOLERANCE),
+        requested.saturating_add(WAIT_TOLERANCE),
+    )
+}
+
+/// Report whether an observed wait lies inside the accepted bounds.
+pub(crate) fn wait_within_tolerance(observed: Duration, delay_minutes: u32) -> bool {
+    let (lower, upper) = wait_bounds(delay_minutes);
+    (lower..=upper).contains(&observed)
+}
 
 /// The checkout root that local reusable-workflow paths resolve against.
 pub(crate) fn repo_root(config: &Config) -> PathBuf {
