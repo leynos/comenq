@@ -33,7 +33,8 @@ offer.
 - `tools/workflow-smoke` is an opt-in Rust binary. It refuses to run without
   `COMENQ_SMOKE_LIVE=1` and an explicit `--repo`, correlates the run it owns,
   polls with separate queue and whole-run budgets, verifies runners against the
-  checkout YAML, and leaves unexpected artefacts in place as evidence.
+  checkout YAML, compares visible releases and assets against a pre-dispatch
+  baseline, and leaves unexpected artefacts in place as evidence.
 - Live execution is reachable only through `make smoke-workflows` and the
   manual-only `workflow-smoke.yml`. It is outside `make all` and `make test`;
   the static contracts and Cucumber scenarios remain unchanged.
@@ -45,8 +46,12 @@ offer.
 - The harness cannot run on pull requests without Actions write access and a
   default-branch dispatch target; operators run it manually after changes to
   the workflows it covers.
-- The runner checks depend on the checkout matching the dispatched ref. A
-  stale checkout reports a declaration mismatch rather than a runner fault.
+- The runner checks depend on the checkout matching the dispatched ref. The
+  harness reads the run's `head_sha` and refuses runner evidence unless it
+  equals the local `HEAD`.
+- A token without push access cannot see draft releases, so the release
+  baseline covers only visible releases and assets; the report states whether
+  any draft was visible.
 - `release-dry-run.yml` depends on the pinned `determine-release-modes` action
   accepting `workflow_dispatch`. The current `leynos/shared-actions` pin does,
   and Dependabot owns future bumps.

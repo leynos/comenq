@@ -501,11 +501,15 @@ The static contracts in `tests/workflow_contracts` read workflow YAML; they do
 not dispatch it. `tools/workflow-smoke` is an opt-in harness that dispatches
 the repository-owned paths and verifies what GitHub actually did: the run it
 owns, the runners GitHub assigned, the job conclusions, and the comments,
-releases, and artefacts left behind. It supplements the static contracts; it
+releases, and artefacts left behind. Release coverage compares the releases and
+assets visible to the token against a baseline captured before dispatch; GitHub
+shows draft releases only to tokens with push access, so a hosted
+`contents: read` token cannot see them. It supplements the static contracts; it
 does not replace them.
 
 The harness refuses to start unless both `COMENQ_SMOKE_LIVE=1` and an explicit
-`--repo owner/name` are present. Run it through the Make target:
+repository (`--repo owner/name` or `COMENQ_SMOKE_REPO`) are present. Run it
+through the Make target:
 
 ```sh
 COMENQ_SMOKE_LIVE=1 make smoke-workflows \
@@ -521,19 +525,20 @@ checkout for a CI-hosted run.
 
 ### Harness options and environment
 
-Every option has an environment fallback except `--repo`, which must be named
-explicitly so a stray variable cannot point a live dispatch at another
-repository. `COMENQ_SMOKE_LIVE` and the token variables have no flags.
+Every option has an environment fallback. The repository must still be named
+explicitly, either with `--repo` or with `COMENQ_SMOKE_REPO`, so an unrelated
+variable cannot silently select one. `COMENQ_SMOKE_LIVE` and the token
+variables have no flags.
 
 | Flag                      | Environment                          | Default             | Purpose                                                   |
 | ------------------------- | ------------------------------------ | ------------------- | --------------------------------------------------------- |
-| `--repo OWNER/NAME`       | none                                 | none, required      | Repository to dispatch against                            |
+| `--repo OWNER/NAME`       | `COMENQ_SMOKE_REPO`                  | none, required      | Repository to dispatch against                            |
 | `--scenario`              | `COMENQ_SMOKE_SCENARIO`              | `all`               | `all`, `delayed-comment`, or `release-dry-run`            |
 | `--ref`                   | `COMENQ_SMOKE_REF`                   | `main`              | Branch or tag to dispatch from                            |
 | `--pr-number`             | `COMENQ_SMOKE_PR_NUMBER`             | none                | Pull request for the delayed-comment scenario             |
-| `--delay-minutes`         | `COMENQ_SMOKE_DELAY_MINUTES`         | `1`                 | Requested wait, at most 340 minutes                       |
+| `--delay-minutes`         | `COMENQ_SMOKE_DELAY_MINUTES`         | `1`                 | Requested wait; see the delay limit below                 |
 | `--comment-mode`          | `COMENQ_SMOKE_COMMENT_MODE`          | `false`             | Post and delete a real comment; takes an explicit boolean |
-| `--expected-label-prefix` | `COMENQ_SMOKE_EXPECTED_LABEL_PREFIX` | none                | Require every assigned label to carry this prefix         |
+| `--expected-label-prefix` | `COMENQ_SMOKE_EXPECTED_LABEL_PREFIX` | none                | Require at least one assigned label to carry this prefix  |
 | `--queue-timeout-minutes` | `COMENQ_SMOKE_QUEUE_TIMEOUT_MINUTES` | `15`                | How long a job may stay queued without a runner           |
 | `--run-timeout-minutes`   | `COMENQ_SMOKE_RUN_TIMEOUT_MINUTES`   | `60`                | Whole-run budget                                          |
 | `--poll-interval-seconds` | `COMENQ_SMOKE_POLL_INTERVAL_SECONDS` | `10`                | Poll cadence                                              |
@@ -557,22 +562,38 @@ falls back to the pull-request title or ref name.
 The delayed-comment scenario waits for the requested delay and, by default,
 dispatches the workflow with `dry_run: true`. It requires the comment step to
 be skipped, no comment to carry the run's token, and the measured wait to be
-within 30 seconds of the requested delay. The delay is capped at 340 minutes
-and the workflow job at 350 minutes. Comment mode (`--comment-mode true`) is
-explicit: it requires an open pull request labelled `workflow-smoke`, posts one
+within 30 seconds of the requested delay. Comment absence is checked on every
+completed or confirmed-terminal path, even when the run, its runners, its wait,
+or its skipped step also failed, and the comment list is re-read after a short
+settle interval. The workflow caps its own wait at 340 minutes and its job at
+350 minutes, but the harness also refuses a delay that cannot finish inside
+`--run-timeout-minutes` minus ten minutes of setup, so a 340-minute delay needs
+a much larger run budget than the default. The hosted job's 180-minute timeout
+bounds that budget further. Comment mode (`--comment-mode true`) is explicit:
+it requires an open pull request labelled `workflow-smoke`, posts one
 token-bearing comment as `github-actions[bot]`, deletes only that comment by
 identifier, and fails if it survives.
 
 The release dry-run scenario dispatches `release-dry-run.yml`. It requires a
-successful run and metadata job, four successful matrix builds, a skipped
-publishing job, a successful `assert-dry-run-policy` job, and no workflow
-artefacts. An unexpected artefact is reported by identifier and name and is
-left in place as evidence; the harness never deletes artefacts.
+successful run and metadata job, the four distinctly named matrix builds, a
+skipped publishing job, a successful `assert-dry-run-policy` job, no new
+release or release asset visible to the token, and no workflow artefacts. The
+release and asset baseline is captured before dispatch and checked after
+completion or a confirmed cancellation. An unexpected artefact is reported by
+identifier and name and is left in place as evidence; the harness never deletes
+artefacts. Because the hosted token has `contents: read`, it cannot see draft
+releases; the report says whether any draft was visible and the documentation
+does not claim full draft coverage.
 
 A GitHub `workflow_dispatch` trigger is only offered from the default branch.
-The release dry run also needs the pinned `determine-release-modes` action to
-accept `workflow_dispatch`; the current `leynos/shared-actions` pin already
-does, and Dependabot owns future pin bumps.
+No live `workflow-smoke.yml` dispatch has run from this branch; the workflow
+can only be dispatched after it reaches the default branch. The release dry run
+also needs the pinned `determine-release-modes` action to accept
+`workflow_dispatch`; the upstream source at
+<https://github.com/leynos/shared-actions/blob/46fdc6895e463f3b4eb6f015cdb983ba4b4e705f/.github/actions/determine-release-modes/scripts/determine_release_modes.py>
+does, and Dependabot owns future pin bumps. Hosted Release Dry Run run
+[#469](https://github.com/leynos/comenq/actions/runs/47621003646) passed on a
+`pull_request` event at the assessed head.
 
 ### Token permissions
 
@@ -582,14 +603,19 @@ uses the workflow token; a local operator may supply either variable.
 `.github/workflows/workflow-smoke.yml` grants exactly these permissions at job
 level:
 
-| Mode      | Permission                    | Purpose                             |
-| --------- | ----------------------------- | ----------------------------------- |
-| All modes | Actions: read and write       | Dispatch workflows and cancel       |
-| All modes | Contents: read                | Read the dispatched workflow YAML   |
-| All modes | Pull requests: read and write | Comment mode checks, posts, deletes |
+| Mode         | Permission              | Purpose                                       |
+| ------------ | ----------------------- | --------------------------------------------- |
+| All modes    | Actions: read and write | Dispatch workflows and cancel owned runs      |
+| All modes    | Contents: read          | Read the dispatched workflow YAML             |
+| All modes    | Pull requests: read     | Read comments for absence and verification    |
+| Comment mode | Pull requests: write    | Post and delete the one token-bearing comment |
 
-The pull-request grant is present in both modes because the workflow keeps one
-static permission set; dry-run mode never uses it.
+The hosted workflow keeps one static permission set, so it grants
+`pull-requests: write` in both modes; dry-run mode only reads. A local
+fine-grained token needs Actions read and write, Contents read, and Pull
+requests read (write only for comment mode). The release dry-run caller
+declares no permission ceiling, so its effective permissions follow the
+repository's default `GITHUB_TOKEN` permissions.
 
 `GITHUB_STEP_SUMMARY` receives the same Markdown report that standard error
 carries, so a CI-hosted run keeps its evidence after the log expires.
@@ -600,12 +626,14 @@ The harness treats a job that stays queued without a `runner_name` as runner
 unavailability. It never falls back to another label set. If a run exhausts its
 queue timeout, the harness cancels only the run it owns, reports exit code `3`,
 and leaves the original timeout and any cancellation error in its report.
-`--queue-timeout-minutes` defaults to 15 and `--run-timeout-minutes` to 60;
-`--expected-label-prefix` additionally requires every assigned label to carry a
-prefix, which is how a Namespace runner profile is pinned. The harness also
-refuses a queue and run budget pair whose sequential worst case, plus a
-20-minute margin, exceeds the 180-minute job timeout, so GitHub cannot cancel
-the job while a run is still owned.
+`--queue-timeout-minutes` defaults to 15 and `--run-timeout-minutes` to 60.
+`--expected-label-prefix` additionally requires at least one assigned label to
+carry a prefix; it checks the requested labels GitHub reports and does not
+prove which provider supplied the runner. The harness also refuses a queue and
+run budget pair whose sequential worst case, plus a 20-minute margin, exceeds
+the 180-minute job timeout. These budgets bound how long the harness waits on
+the API; they are not hard wall-clock guarantees, because a single GitHub
+request can outlive its own deadline.
 
 The process exits with `0` on a pass, `1` on a workflow or assertion failure,
 `2` on a configuration error or a refused opt-in, and `3` when a runner never

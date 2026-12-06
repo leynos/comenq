@@ -4,10 +4,12 @@ name: Workflow smoke
 #
 # A run dispatches the delayed-comment and release dry-run workflows, follows
 # the runs it created, checks the runners GitHub assigned, and asserts that a
-# rehearsal leaves no comment, release, or workflow artefact behind. It is
-# deliberately absent from pull-request, push, and scheduled triggers: only an
-# operator can start it, and comment mode needs a pull request labelled
-# `workflow-smoke`.
+# rehearsal leaves no comment or workflow artefact behind. Its release check
+# compares the releases and assets visible to this token against a baseline
+# taken before dispatch; draft releases are visible only to tokens with push
+# access, so the read-only workflow token cannot see them. It is deliberately
+# absent from pull-request, push, and scheduled triggers: only an operator can
+# start it, and comment mode needs a pull request labelled `workflow-smoke`.
 on:
   workflow_dispatch:
     inputs:
