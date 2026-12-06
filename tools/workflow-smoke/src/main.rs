@@ -15,8 +15,20 @@ mod scenarios;
 
 use std::process::ExitCode;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            report::write_line(&format!(
+                "workflow-smoke: could not start the runtime: {error}"
+            ));
+            return ExitCode::from(report::ExitStatus::Config.code());
+        }
+    };
+    runtime.block_on(run())
+}
+
+async fn run() -> ExitCode {
     let config = match config::Config::load() {
         Ok(config) => config,
         Err(error) => {

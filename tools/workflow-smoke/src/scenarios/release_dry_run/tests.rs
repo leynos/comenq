@@ -1,154 +1,27 @@
-//! `mockall` tests for the release dry-run scenario's structure assertions.
+//! Release dry-run structure and policy tests.
 
 #![expect(
     clippy::expect_used,
     reason = "test fixtures use expect to state their assumptions"
 )]
 
-use std::{
-    path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
-    time::Duration,
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use mockall::predicate::eq;
-use rstest::{fixture, rstest};
+use rstest::rstest;
 
 use crate::{
-    config::{Config, ScenarioSelection},
-    github::{Artifact, DispatchOutcome, GitHubError, Job, MockGitHubApi, WorkflowRun},
+    github::{Artifact, GitHubError, Job, MockGitHubApi},
     report::ExitStatus,
 };
 
 use super::run;
-
-/// A mock client whose dispatch captures the scenario's correlation token.
-struct Captured {
-    /// The mock GitHub API.
-    api: MockGitHubApi,
-    /// The token the mock dispatch captured.
-    store: Arc<Mutex<String>>,
-}
-
-#[fixture]
-fn captured() -> Captured {
-    let store = Arc::new(Mutex::new(String::new()));
-    let mut api = MockGitHubApi::new();
-    capture_token(&mut api, Arc::clone(&store));
-    Captured { api, store }
-}
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("the crate lives two levels below the repository root")
-        .to_path_buf()
-}
-
-fn config() -> Config {
-    Config {
-        repo: "leynos/comenq".parse().expect("the test slug parses"),
-        token: "test-token".to_owned(),
-        selection: ScenarioSelection::ReleaseDryRun,
-        git_ref: "main".to_owned(),
-        pr_number: None,
-        delay_minutes: 0,
-        comment_mode: false,
-        expected_label_prefix: None,
-        queue_timeout: Duration::from_secs(20),
-        run_timeout: Duration::from_secs(60),
-        poll_interval: Duration::from_secs(10),
-        workflow_dir: root().join(".github").join("workflows"),
-    }
-}
-
-fn job(name: &str, conclusion: &str, runner: Option<&str>) -> Job {
-    Job {
-        name: name.to_owned(),
-        status: Some("completed".to_owned()),
-        conclusion: Some(conclusion.to_owned()),
-        runner_name: runner.map(str::to_owned),
-        runner_group_name: Some("Default".to_owned()),
-        labels: vec!["ubuntu-latest".to_owned()],
-        steps: Vec::new(),
-    }
-}
-
-fn passing_jobs() -> Vec<Job> {
-    vec![
-        job("release / metadata", "success", Some("runner-1")),
-        job(
-            "release / Build comenq for x86_64-unknown-linux-gnu",
-            "success",
-            Some("runner-1"),
-        ),
-        job(
-            "release / Build comenqd for x86_64-unknown-linux-gnu",
-            "success",
-            Some("runner-1"),
-        ),
-        job(
-            "release / Build comenq for aarch64-unknown-linux-gnu",
-            "success",
-            Some("runner-1"),
-        ),
-        job(
-            "release / Build comenqd for aarch64-unknown-linux-gnu",
-            "success",
-            Some("runner-1"),
-        ),
-        job("release / Publish GitHub release", "skipped", None),
-        job("assert-dry-run-policy", "success", Some("runner-1")),
-    ]
-}
-
-fn completed_run(token: &str, conclusion: &str) -> WorkflowRun {
-    WorkflowRun {
-        id: 7,
-        status: Some("completed".to_owned()),
-        conclusion: Some(conclusion.to_owned()),
-        display_title: Some(format!("Release Dry Run [{token}]")),
-        html_url: Some("https://example.test/runs/7".to_owned()),
-    }
-}
-
-fn capture_token(api: &mut MockGitHubApi, store: Arc<Mutex<String>>) {
-    api.expect_dispatch_workflow()
-        .withf(|workflow, _, inputs| {
-            workflow == "release-dry-run.yml"
-                && inputs
-                    .get("correlation_id")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some()
-        })
-        .returning(move |_, _, inputs| {
-            let token = inputs
-                .get("correlation_id")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            *store.lock().expect("token store lock") = token;
-            Ok(DispatchOutcome::Run {
-                id: 7,
-                html_url: Some("https://example.test/runs/7".to_owned()),
-            })
-        });
-}
-
-fn expect_completed_run(
-    api: &mut MockGitHubApi,
-    store: Arc<Mutex<String>>,
-    conclusion: &'static str,
-) {
-    api.expect_get_run().with(eq(7)).returning(move |_| {
-        let title = store.lock().expect("token store lock").clone();
-        Ok(completed_run(&title, conclusion))
-    });
-}
+use super::test_support::{
+    Captured, captured, completed_run, config, expect_completed_run, passing_jobs,
+};
 
 #[rstest]
 #[tokio::test]

@@ -224,4 +224,6 @@ fn require_conclusion(job: &Job, expected: &str, name: &str) -> Result<(), Strin
 }
 
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;

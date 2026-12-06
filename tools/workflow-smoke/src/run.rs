@@ -7,7 +7,7 @@
 //! queue and whole-run budgets, and a run that ends without success is
 //! cancelled before its failure is reported.
 
-use std::{collections::BTreeMap, future::Future, time::Duration};
+use std::{future::Future, time::Duration};
 
 use chrono::Utc;
 use thiserror::Error;
@@ -15,10 +15,9 @@ use tokio::time::Instant;
 
 use crate::github::{DispatchOutcome, GitHubApi, GitHubError, Job, RunFilter, WorkflowRun};
 
-/// How many times a cancellation is confirmed before giving up.
-const CANCEL_POLL_ATTEMPTS: u32 = 5;
-/// How long the harness waits for a cancellation to be confirmed.
-const CANCEL_TIMEOUT: Duration = Duration::from_secs(30);
+mod poll;
+
+use poll::{cancel_run, observe, poll_loop};
 
 /// The polling budget for one run.
 #[derive(Debug, Clone, Copy)]
@@ -332,126 +331,6 @@ fn title_contains(run: &WorkflowRun, token: &str) -> bool {
         .is_some_and(|title| title.contains(token))
 }
 
-async fn observe(api: &dyn GitHubApi, run_id: u64) -> Result<Observation, RunError> {
-    let run = api.get_run(run_id).await?;
-    let jobs = api.list_jobs(run_id).await?;
-    Ok(Observation { run, jobs })
-}
-
-async fn poll_loop(
-    api: &dyn GitHubApi,
-    run_id: u64,
-    budget: PollBudget,
-) -> Result<PollOutcome, RunError> {
-    let mut waits = QueueWaits::new(budget.queue_timeout);
-    let start = Instant::now();
-    loop {
-        let observation = observe(api, run_id).await?;
-        if observation.run.status.as_deref() == Some("completed") {
-            return Ok(PollOutcome::Completed(observation));
-        }
-        let now = Instant::now();
-        waits.observe(&observation.jobs, now);
-        if waits.exhausted(now) {
-            return Ok(PollOutcome::QueueTimeout(observation));
-        }
-        let elapsed = now.saturating_duration_since(start);
-        if elapsed >= budget.run_timeout {
-            return Ok(PollOutcome::RunTimeout(observation));
-        }
-        let sleep = budget
-            .interval
-            .min(budget.run_timeout.saturating_sub(elapsed))
-            .min(waits.remaining(now, budget.run_timeout.saturating_sub(elapsed)));
-        tokio::time::sleep(sleep).await;
-    }
-}
-
-/// Per-job runner-wait tracking, so one continuously queued job can time out
-/// while other jobs are still running.
-struct QueueWaits {
-    timeout: Duration,
-    since: BTreeMap<String, Instant>,
-}
-
-impl QueueWaits {
-    fn new(timeout: Duration) -> Self {
-        Self {
-            timeout,
-            since: BTreeMap::new(),
-        }
-    }
-
-    /// Refresh the map: start a timer for each job waiting runner-free, and
-    /// drop entries for jobs that finished or acquired a runner.
-    fn observe(&mut self, jobs: &[Job], now: Instant) {
-        let waiting: Vec<&str> = jobs
-            .iter()
-            .filter(|job| !is_finished(job) && job.is_queued_without_runner())
-            .map(|job| job.name.as_str())
-            .collect();
-        self.since
-            .retain(|name, _| waiting.contains(&name.as_str()));
-        for name in waiting {
-            self.since.entry(name.to_owned()).or_insert(now);
-        }
-    }
-
-    /// Report whether any job has waited at least the queue timeout.
-    fn exhausted(&self, now: Instant) -> bool {
-        self.since
-            .values()
-            .any(|since| now.saturating_duration_since(*since) >= self.timeout)
-    }
-
-    /// The shortest remaining wait across the tracked jobs.
-    fn remaining(&self, now: Instant, fallback: Duration) -> Duration {
-        self.since
-            .values()
-            .map(|since| {
-                self.timeout
-                    .saturating_sub(now.saturating_duration_since(*since))
-            })
-            .min()
-            .unwrap_or(fallback)
-    }
-}
-
-fn is_finished(job: &Job) -> bool {
-    job.status.as_deref() == Some("completed") || job.conclusion.is_some()
-}
-
-async fn cancel_run(api: &dyn GitHubApi, run_id: u64, interval: Duration) -> Cleanup {
-    if let Err(error) = api.cancel_run(run_id).await {
-        return Cleanup::Failed(format!("cancel request failed: {error}"));
-    }
-    let deadline = Instant::now() + CANCEL_TIMEOUT;
-    for _ in 0..CANCEL_POLL_ATTEMPTS {
-        let run = match api.get_run(run_id).await {
-            Ok(run) => run,
-            Err(error) => {
-                return Cleanup::Failed(format!("poll after cancellation failed: {error}"));
-            }
-        };
-        if run.status.as_deref() == Some("completed") {
-            return completed_cleanup(&run);
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        tokio::time::sleep(interval.min(remaining)).await;
-    }
-    Cleanup::Failed("run did not report completion after cancellation".to_owned())
-}
-
-fn completed_cleanup(run: &WorkflowRun) -> Cleanup {
-    match run.conclusion.as_deref() {
-        Some("cancelled") => Cleanup::Cancelled,
-        other => Cleanup::Completed(other.unwrap_or("none").to_owned()),
-    }
-}
-
 /// An error from dispatch correlation or polling.
 #[derive(Debug, Error)]
 pub(crate) enum RunError {
@@ -488,5 +367,11 @@ pub(crate) enum RunError {
     },
 }
 
+#[cfg(test)]
+mod cleanup_tests;
+#[cfg(test)]
+mod poll_tests;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;
