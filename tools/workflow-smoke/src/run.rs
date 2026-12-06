@@ -1,22 +1,23 @@
 //! Dispatch correlation, run polling, and cleanup for owned runs.
 //!
-//! A dispatch is correlated by a fresh token carried in the run title. When
-//! GitHub returns run details, that run is read back and checked; otherwise
-//! the runs created after the dispatch are filtered by event, branch, and
-//! creation time, and exactly one must carry the token. Polling keeps separate
-//! queue and whole-run budgets, and a run that ends without success is
-//! cancelled before its failure is reported.
+//! A dispatch is correlated by a fresh token carried in the run title. A run
+//! is owned only after its title has been verified: a returned identifier is
+//! read back and checked, and a dispatch whose response is lost, unparseable,
+//! or points at a mismatched title falls back to token discovery. Discovery
+//! accepts a unique match only when two consecutive listings agree, so a run
+//! still appearing or a duplicate title cannot be mistaken for ownership.
+//! Nothing is cancelled until ownership has been proven. Polling keeps
+//! separate queue and whole-run budgets, and a run that ends without success
+//! is cancelled before its failure is reported.
 
 use std::{future::Future, time::Duration};
 
-use chrono::{DateTime, Utc};
-use thiserror::Error;
-use tokio::time::Instant;
+use crate::github::{GitHubApi, Job, WorkflowRun};
 
-use crate::github::{DispatchOutcome, GitHubApi, GitHubError, Job, RunFilter, WorkflowRun};
-
+mod correlation;
 mod poll;
 
+pub(crate) use correlation::{DispatchSpec, RunError, dispatch};
 use poll::{cancel_run, observe, poll_loop};
 
 /// The polling budget for one run.
@@ -215,163 +216,39 @@ impl<'a> OwnedRun<'a> {
     }
 }
 
-/// The fixed inputs of one workflow dispatch.
-pub(crate) struct DispatchSpec<'a> {
-    /// The workflow file name.
-    pub(crate) workflow: &'a str,
-    /// The branch or tag to dispatch from.
-    pub(crate) git_ref: &'a str,
-    /// The correlation token.
-    pub(crate) token: &'a str,
-    /// The polling budget.
-    pub(crate) budget: PollBudget,
-}
-
-/// Dispatch a workflow and return the run this harness owns.
-///
-/// `dispatched_at` bounds the run listing that locates an accepted dispatch;
-/// the caller supplies it so tests can fix the cut-off.
-///
-/// # Errors
-///
-/// Returns a [`RunError`] when dispatch fails, the returned run does not carry
-/// the token, or the post-dispatch run listing is empty or ambiguous.
-pub(crate) async fn dispatch<'a>(
-    api: &'a dyn GitHubApi,
-    spec: DispatchSpec<'_>,
-    inputs: serde_json::Value,
-    dispatched_at: DateTime<Utc>,
-) -> Result<OwnedRun<'a>, RunError> {
-    match api
-        .dispatch_workflow(spec.workflow, spec.git_ref, inputs)
-        .await?
-    {
-        DispatchOutcome::Run { id, html_url } => {
-            let run = match api.get_run(id).await {
-                Ok(run) => run,
-                Err(source) => {
-                    let cleanup = cancel_run(api, id, spec.budget.interval).await;
-                    return Err(RunError::Verification {
-                        run_id: id,
-                        source,
-                        cleanup: cleanup.describe(),
-                    });
-                }
-            };
-            if !title_contains(&run, spec.token) {
-                let cleanup = cancel_run(api, id, spec.budget.interval).await;
-                return Err(RunError::Correlation {
-                    run_id: id,
-                    cleanup: cleanup.describe(),
-                });
-            }
-            Ok(OwnedRun::new(
-                api,
-                id,
-                html_url.or(run.html_url),
-                spec.budget,
-            ))
-        }
-        DispatchOutcome::Accepted => discover_run(api, &spec, dispatched_at).await,
-    }
-}
-
-async fn discover_run<'a>(
-    api: &'a dyn GitHubApi,
-    spec: &DispatchSpec<'_>,
-    dispatched_at: DateTime<Utc>,
-) -> Result<OwnedRun<'a>, RunError> {
-    let deadline = Instant::now() + spec.budget.queue_timeout;
-    let filter = RunFilter {
-        workflow: spec.workflow.to_owned(),
-        event: "workflow_dispatch".to_owned(),
-        branch: spec.git_ref.to_owned(),
-    };
-    loop {
-        let runs = api.list_runs(&filter, dispatched_at).await?;
-        match locate_run(api, runs, spec.token, spec.budget) {
-            Err(RunError::NoCorrelatedRun) => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Err(RunError::NoCorrelatedRun);
-                }
-                tokio::time::sleep(spec.budget.interval.min(remaining)).await;
-            }
-            result => return result,
-        }
-    }
-}
-
-fn locate_run<'a>(
-    api: &'a dyn GitHubApi,
-    runs: Vec<WorkflowRun>,
-    token: &str,
-    budget: PollBudget,
-) -> Result<OwnedRun<'a>, RunError> {
-    let mut matches = runs.into_iter().filter(|run| title_contains(run, token));
-    match (matches.next(), matches.next()) {
-        (Some(run), None) => Ok(OwnedRun::new(api, run.id, run.html_url, budget)),
-        (None, _) => Err(RunError::NoCorrelatedRun),
-        (Some(_), Some(_)) => Err(RunError::AmbiguousCorrelation {
-            count: 2 + matches.count(),
-        }),
-    }
-}
-
 fn unknown_run(run_id: u64) -> WorkflowRun {
     WorkflowRun {
         id: run_id,
         status: Some("unknown".to_owned()),
         conclusion: None,
         display_title: None,
+        head_sha: None,
         html_url: None,
     }
 }
 
+/// Report whether `token` appears as a delimited segment of the run title.
+///
+/// The token is `workflow-smoke-<uuid>`; requiring a boundary on both sides
+/// stops a shorter token from matching inside a longer one.
 fn title_contains(run: &WorkflowRun, token: &str) -> bool {
-    run.display_title
-        .as_deref()
-        .is_some_and(|title| title.contains(token))
+    run.display_title.as_deref().is_some_and(|title| {
+        title.match_indices(token).any(|(start, _)| {
+            let before = title[..start].chars().next_back();
+            let after = title[start + token.len()..].chars().next();
+            before.is_none_or(is_title_separator) && after.is_none_or(is_title_separator)
+        })
+    })
 }
 
-/// An error from dispatch correlation or polling.
-#[derive(Debug, Error)]
-pub(crate) enum RunError {
-    /// A GitHub API call failed.
-    #[error("GitHub API call failed: {0}")]
-    Api(#[from] GitHubError),
-    /// No run carried the token.
-    #[error("dispatch produced no run carrying the correlation token")]
-    NoCorrelatedRun,
-    /// Several runs carried the token.
-    #[error("dispatch matched {count} runs carrying the correlation token")]
-    AmbiguousCorrelation {
-        /// The number of matching runs.
-        count: usize,
-    },
-    /// The returned run did not carry the token.
-    #[error("dispatched run {run_id} does not carry the correlation token; {cleanup}")]
-    Correlation {
-        /// The run identifier.
-        run_id: u64,
-        /// What happened when the mismatched run was cancelled.
-        cleanup: String,
-    },
-    /// The returned run could not be read for verification.
-    #[error("could not verify dispatched run {run_id}; {cleanup}: {source}")]
-    Verification {
-        /// The run identifier.
-        run_id: u64,
-        /// The GitHub API error.
-        #[source]
-        source: GitHubError,
-        /// What happened when the unverified run was cancelled.
-        cleanup: String,
-    },
+fn is_title_separator(character: char) -> bool {
+    !(character.is_ascii_alphanumeric() || character == '-')
 }
 
 #[cfg(test)]
 mod cleanup_tests;
+#[cfg(test)]
+mod correlation_tests;
 #[cfg(test)]
 mod poll_tests;
 #[cfg(test)]

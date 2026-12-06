@@ -5,8 +5,6 @@
 //! operation that the scenario calls only after verification succeeds, or as
 //! a best-effort cleanup after a cancellation or a failed verification.
 
-use chrono::{DateTime, Utc};
-
 use crate::{
     github::{GitHubApi, IssueComment, Step},
     report::ScenarioReport,
@@ -24,6 +22,9 @@ const COMMENT_STEP: &str = "Comment on the pull request";
 const COMMENT_AUTHOR: &str = "github-actions[bot]";
 /// The label comment mode requires on the pull request.
 const REQUIRED_LABEL: &str = "workflow-smoke";
+/// How long to wait before re-reading comments, so a comment GitHub has not
+/// indexed yet cannot be mistaken for an absence.
+const COMMENT_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub(super) async fn cleanup_after_cancel(
     check: &CommentCheck<'_>,
@@ -55,19 +56,43 @@ pub(super) async fn verify_completed_run(
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<Option<u64>, String> {
+    let validation = validate_run(harness, observation, report);
     if check.dry_run {
-        validate_run(harness, observation, report)?;
-        check_step_conclusion(observation, COMMENT_STEP, "skipped")?;
-        assert_no_token_comment(check.api, check.pr_number, check.token, check.dispatched_at)
-            .await?;
-        report
-            .notes
-            .push("dry run: the comment step was skipped".to_owned());
-        return Ok(None);
+        return verify_dry_run(check, observation, report, validation).await;
     }
-    validate_run(harness, observation, report)?;
+    validation?;
     check_step_conclusion(observation, COMMENT_STEP, "success")?;
     required_token_comment(check).await.map(Some)
+}
+
+/// Verify a dry run, checking comment absence even when the run, its runners,
+/// its wait, or its skipped step already failed.
+async fn verify_dry_run(
+    check: &CommentCheck<'_>,
+    observation: &Observation,
+    report: &mut ScenarioReport,
+    validation: Result<(), String>,
+) -> Result<Option<u64>, String> {
+    let step = check_step_conclusion(observation, COMMENT_STEP, "skipped");
+    let absent = assert_no_token_comment(check).await;
+    match combine_all([validation, step, absent]) {
+        Ok(()) => {
+            report
+                .notes
+                .push("dry run: the comment step was skipped".to_owned());
+            Ok(None)
+        }
+        Err(detail) => Err(detail),
+    }
+}
+
+fn combine_all<const N: usize>(results: [Result<(), String>; N]) -> Result<(), String> {
+    let failures: Vec<String> = results.into_iter().filter_map(Result::err).collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
 }
 
 /// Delete the comment whose presence verification confirmed, then confirm it
@@ -165,7 +190,14 @@ async fn delete_comment(
     Ok(())
 }
 
+/// Re-read the comments after a settle interval and confirm none carries the
+/// token, so a comment that GitHub had not indexed yet is not mistaken for an
+/// absence.
 async fn ensure_no_token_comment(check: &CommentCheck<'_>) -> Result<(), String> {
+    if !list_token_comments(check).await?.is_empty() {
+        return Err("the comment survived deletion".to_owned());
+    }
+    tokio::time::sleep(COMMENT_SETTLE).await;
     if list_token_comments(check).await?.is_empty() {
         Ok(())
     } else {
@@ -178,6 +210,7 @@ fn verify_runners(
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
+    support::bind_revision(observation, harness.deps.local_revision.as_deref())?;
     let config = harness.config;
     let declared = DeclaredWorkflow::load(
         harness.deps.workflows,
@@ -208,10 +241,12 @@ fn check_wait(observation: &Observation, delay_minutes: u32) -> Result<(), Strin
             "the {WAIT_STEP:?} step has no completion timestamp"
         ));
     };
-    let observed = completed
-        .signed_duration_since(started)
-        .to_std()
-        .unwrap_or_default();
+    let signed = completed.signed_duration_since(started);
+    let Ok(observed) = signed.to_std() else {
+        return Err(format!(
+            "the {WAIT_STEP:?} step completed before it started: {signed}"
+        ));
+    };
     if !support::wait_within_tolerance(observed, delay_minutes) {
         let (lower, upper) = support::wait_bounds(delay_minutes);
         return Err(format!(
@@ -277,19 +312,10 @@ pub(super) async fn check_comment_precondition(
     Ok(())
 }
 
-async fn assert_no_token_comment(
-    api: &dyn GitHubApi,
-    number: u64,
-    token: &str,
-    since: DateTime<Utc>,
-) -> Result<(), String> {
-    let comments = api
-        .list_issue_comments(number, since)
-        .await
-        .map_err(|error| error.to_string())?;
-    if comments.iter().any(|comment| comment.body.contains(token)) {
-        Err("the dry run left a token-bearing comment".to_owned())
-    } else {
+async fn assert_no_token_comment(check: &CommentCheck<'_>) -> Result<(), String> {
+    if list_token_comments(check).await?.is_empty() {
         Ok(())
+    } else {
+        Err("the dry run left a token-bearing comment".to_owned())
     }
 }

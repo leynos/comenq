@@ -32,17 +32,24 @@ impl ReleaseBaseline {
 
     /// Return the releases and assets that were not present at capture time.
     pub(crate) fn additions(&self, releases: &[Release]) -> Vec<String> {
+        releases
+            .iter()
+            .flat_map(|release| self.release_additions(release))
+            .collect()
+    }
+
+    fn release_additions(&self, release: &Release) -> Vec<String> {
         let mut additions = Vec::new();
-        for release in releases {
-            if !self.releases.contains(&release.id) {
-                additions.push(format!("release {}", release.id));
-            }
-            for asset in &release.assets {
-                if !self.assets.contains(&asset.id) {
-                    additions.push(format!("asset {} on release {}", asset.id, release.id));
-                }
-            }
+        if !self.releases.contains(&release.id) {
+            additions.push(format!("release {}", release.id));
         }
+        additions.extend(
+            release
+                .assets
+                .iter()
+                .filter(|asset| !self.assets.contains(&asset.id))
+                .map(|asset| format!("asset {} on release {}", asset.id, release.id)),
+        );
         additions
     }
 
@@ -83,6 +90,8 @@ impl ReleaseBaseline {
 
 #[cfg(test)]
 mod tests {
+    //! Baseline capture and addition tests.
+
     use super::ReleaseBaseline;
     use crate::github::{Release, ReleaseAsset};
 

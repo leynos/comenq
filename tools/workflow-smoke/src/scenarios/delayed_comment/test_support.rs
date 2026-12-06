@@ -55,6 +55,7 @@ pub(super) fn deps<'a>(api: &'a dyn GitHubApi) -> ScenarioDeps<'a> {
         workflows: &FsWorkflowSource,
         token: TOKEN,
         dispatched_at: start(),
+        local_revision: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
     }
 }
 
@@ -115,6 +116,7 @@ pub(super) fn completed_run(token: &str, conclusion: &str) -> WorkflowRun {
         status: Some("completed".to_owned()),
         conclusion: Some(conclusion.to_owned()),
         display_title: Some(format!("delayed-pr-comment [{token}]")),
+        head_sha: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
         html_url: Some("https://example.test/runs/7".to_owned()),
     }
 }

@@ -42,6 +42,9 @@ pub(crate) struct WorkflowRun {
     /// The title shown for the run.
     #[serde(default)]
     pub(crate) display_title: Option<String>,
+    /// The commit the run executed.
+    #[serde(default)]
+    pub(crate) head_sha: Option<String>,
     /// The run's web URL.
     #[serde(default)]
     pub(crate) html_url: Option<String>,

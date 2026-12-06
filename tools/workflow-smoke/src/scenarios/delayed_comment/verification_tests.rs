@@ -5,6 +5,8 @@
     reason = "test fixtures use expect to state their assumptions"
 )]
 
+use std::sync::{Arc, Mutex};
+
 use crate::{
     github::{DispatchOutcome, MockGitHubApi},
     report::ExitStatus,
@@ -12,7 +14,8 @@ use crate::{
 
 use super::run;
 use super::test_support::{
-    TOKEN, completed_run, config, deps, empty_report, job, start, token_comment,
+    TOKEN, capture_token, completed_run, config, deps, empty_report, expect_completed_run, job,
+    start, token_comment,
 };
 use super::verify::verify_completed_run;
 
@@ -75,4 +78,29 @@ async fn the_injected_token_reaches_the_dispatch_and_the_report() {
 
     assert_eq!(outcome.status, ExitStatus::Pass);
     assert_eq!(outcome.report.token, TOKEN);
+}
+
+#[tokio::test]
+async fn a_run_on_another_revision_fails_runner_verification() {
+    let store = Arc::new(Mutex::new(String::new()));
+    let mut api = MockGitHubApi::new();
+    capture_token(&mut api, Arc::clone(&store));
+    expect_completed_run(&mut api, Arc::clone(&store), "success");
+    api.expect_list_jobs()
+        .returning(|_| Ok(vec![job("skipped", 1)]));
+    api.expect_list_issue_comments()
+        .returning(|_, _| Ok(Vec::new()));
+    let mut deps = deps(&api);
+    deps.local_revision = Some("ffffffffffffffffffffffffffffffffffffffff".to_owned());
+
+    let outcome = run(&config(1, false), &deps).await;
+
+    assert_eq!(outcome.status, ExitStatus::Failure);
+    assert!(
+        outcome
+            .report
+            .notes
+            .iter()
+            .any(|note| note.contains("local checkout is"))
+    );
 }

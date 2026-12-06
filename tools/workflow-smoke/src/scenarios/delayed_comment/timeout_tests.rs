@@ -251,6 +251,8 @@ async fn a_runner_label_mismatch_fails() {
         observed.labels = vec!["namespace-profile-default".to_owned()];
         Ok(vec![observed])
     });
+    api.expect_list_issue_comments()
+        .returning(|_, _| Ok(Vec::new()));
 
     let outcome = run(&config(1, false), &deps(&api)).await;
 
@@ -264,8 +266,8 @@ async fn a_runner_label_mismatch_fails() {
     );
 }
 
-#[tokio::test]
-async fn a_dispatch_error_fails_before_a_run_exists() {
+#[tokio::test(start_paused = true)]
+async fn a_dispatch_whose_outcome_is_unknown_fails_without_owning_a_run() {
     let mut api = MockGitHubApi::new();
     api.expect_dispatch_workflow().returning(|_, _, _| {
         Err(GitHubError::Http {
@@ -275,6 +277,7 @@ async fn a_dispatch_error_fails_before_a_run_exists() {
             body: "boom".to_owned(),
         })
     });
+    api.expect_list_runs().returning(|_, _| Ok(Vec::new()));
 
     let outcome = run(&config(1, false), &deps(&api)).await;
 
@@ -285,6 +288,6 @@ async fn a_dispatch_error_fails_before_a_run_exists() {
             .report
             .notes
             .iter()
-            .any(|note| note.contains("HTTP 500"))
+            .any(|note| note.contains("outcome unknown"))
     );
 }

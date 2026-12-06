@@ -13,8 +13,8 @@ use comenq::RepoSlug;
 mod request;
 
 use request::{
-    ArtifactList, DispatchDetails, JobList, Method, PullRequestResponse, RawResponse, RunList,
-    encode, ensure_complete, is_last_page, parse_json,
+    ArtifactList, CountedPage, DispatchDetails, JobList, Method, PullRequestResponse, RawResponse,
+    RunList, encode, ensure_complete, is_last_page, parse_json,
 };
 
 use super::{
@@ -107,6 +107,31 @@ impl OctocrabGitHub {
     async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, GitHubError> {
         let response = self.send(Method::Get, path, None).await?;
         parse_json(path, &response.body)
+    }
+
+    /// Follow every page of a counted listing and refuse an incomplete result.
+    async fn paged<T>(&self, base: &str) -> Result<Vec<T::Item>, GitHubError>
+    where
+        T: CountedPage + serde::de::DeserializeOwned,
+    {
+        let mut items = Vec::new();
+        for page in 1..=MAX_LIST_PAGES {
+            let path = format!("{base}&page={page}");
+            let response: T = self.get_json(&path).await?;
+            let total = response.total_ref();
+            let page_len = response.into_items();
+            let count = page_len.len();
+            items.extend(page_len);
+            let collected = len_as_u64(&items);
+            if is_last_page(collected, total, count) {
+                ensure_complete(base, collected, total)?;
+                return Ok(items);
+            }
+        }
+        Err(GitHubError::TooManyPages {
+            path: base.to_owned(),
+            pages: MAX_LIST_PAGES,
+        })
     }
 
     async fn send(
@@ -243,21 +268,7 @@ impl GitHubApi for OctocrabGitHub {
             encode(&filter.branch),
             encode(&created)
         );
-        let mut runs = Vec::new();
-        for page in 1..=MAX_LIST_PAGES {
-            let path = format!("{base}&page={page}");
-            let response: RunList = self.get_json(&path).await?;
-            let count = response.workflow_runs.len();
-            runs.extend(response.workflow_runs);
-            if is_last_page(len_as_u64(&runs), response.total_count, count) {
-                ensure_complete(&base, len_as_u64(&runs), response.total_count)?;
-                return Ok(runs);
-            }
-        }
-        Err(GitHubError::TooManyPages {
-            path: base,
-            pages: MAX_LIST_PAGES,
-        })
+        self.paged::<RunList>(&base).await
     }
 
     async fn list_jobs(&self, run_id: u64) -> Result<Vec<Job>, GitHubError> {
@@ -265,21 +276,7 @@ impl GitHubApi for OctocrabGitHub {
             "/repos/{}/{}/actions/runs/{run_id}/jobs?per_page={PAGE_SIZE}",
             self.owner, self.repo
         );
-        let mut jobs = Vec::new();
-        for page in 1..=MAX_LIST_PAGES {
-            let path = format!("{base}&page={page}");
-            let response: JobList = self.get_json(&path).await?;
-            let count = response.jobs.len();
-            jobs.extend(response.jobs);
-            if is_last_page(len_as_u64(&jobs), response.total_count, count) {
-                ensure_complete(&base, len_as_u64(&jobs), response.total_count)?;
-                return Ok(jobs);
-            }
-        }
-        Err(GitHubError::TooManyPages {
-            path: base,
-            pages: MAX_LIST_PAGES,
-        })
+        self.paged::<JobList>(&base).await
     }
 
     async fn list_artifacts(&self, run_id: u64) -> Result<Vec<Artifact>, GitHubError> {
@@ -287,21 +284,7 @@ impl GitHubApi for OctocrabGitHub {
             "/repos/{}/{}/actions/runs/{run_id}/artifacts?per_page={PAGE_SIZE}",
             self.owner, self.repo
         );
-        let mut artifacts = Vec::new();
-        for page in 1..=MAX_LIST_PAGES {
-            let path = format!("{base}&page={page}");
-            let response: ArtifactList = self.get_json(&path).await?;
-            let count = response.artifacts.len();
-            artifacts.extend(response.artifacts);
-            if is_last_page(len_as_u64(&artifacts), response.total_count, count) {
-                ensure_complete(&base, len_as_u64(&artifacts), response.total_count)?;
-                return Ok(artifacts);
-            }
-        }
-        Err(GitHubError::TooManyPages {
-            path: base,
-            pages: MAX_LIST_PAGES,
-        })
+        self.paged::<ArtifactList>(&base).await
     }
 
     async fn list_releases(&self) -> Result<Vec<Release>, GitHubError> {

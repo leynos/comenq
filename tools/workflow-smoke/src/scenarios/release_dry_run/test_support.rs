@@ -63,6 +63,7 @@ pub(super) fn deps<'a>(api: &'a dyn GitHubApi) -> ScenarioDeps<'a> {
             .with_ymd_and_hms(2026, 12, 6, 10, 30, 0)
             .single()
             .expect("valid timestamp"),
+        local_revision: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
     }
 }
 
@@ -129,6 +130,7 @@ pub(super) fn completed_run(token: &str, conclusion: &str) -> WorkflowRun {
         status: Some("completed".to_owned()),
         conclusion: Some(conclusion.to_owned()),
         display_title: Some(format!("Release Dry Run [{token}]")),
+        head_sha: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
         html_url: Some("https://example.test/runs/7".to_owned()),
     }
 }

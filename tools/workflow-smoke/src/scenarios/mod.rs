@@ -46,6 +46,8 @@ pub(crate) struct ScenarioDeps<'a> {
     pub(crate) token: &'a str,
     /// The dispatch time that bounds run and comment discovery.
     pub(crate) dispatched_at: DateTime<Utc>,
+    /// The local checkout's HEAD revision, for binding runner evidence.
+    pub(crate) local_revision: Option<String>,
 }
 
 /// The checkout-backed workflow source used by the live harness.
@@ -67,6 +69,7 @@ pub(crate) async fn run(config: &Config) -> ExitStatus {
         }
     };
     let workflows = FsWorkflowSource;
+    let local_revision = support::local_revision(&support::repo_root(config));
     let summary_path = report::step_summary_path();
     let mut status = ExitStatus::Pass;
     if config.runs_delayed_comment() {
@@ -76,6 +79,7 @@ pub(crate) async fn run(config: &Config) -> ExitStatus {
             workflows: &workflows,
             token: &token,
             dispatched_at: Utc::now(),
+            local_revision: local_revision.clone(),
         };
         let outcome = delayed_comment::run(config, &deps).await;
         outcome.report.emit(summary_path.as_deref());
@@ -91,6 +95,7 @@ pub(crate) async fn run(config: &Config) -> ExitStatus {
             workflows: &workflows,
             token: &token,
             dispatched_at: Utc::now(),
+            local_revision: local_revision.clone(),
         };
         let outcome = release_dry_run::run(config, &deps).await;
         outcome.report.emit(summary_path.as_deref());

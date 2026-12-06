@@ -21,6 +21,7 @@ pub(super) fn run(status: &str, conclusion: Option<&str>, title: &str) -> Workfl
         status: Some(status.to_owned()),
         conclusion: conclusion.map(str::to_owned),
         display_title: Some(title.to_owned()),
+        head_sha: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
         html_url: Some("https://example.test/runs/7".to_owned()),
     }
 }

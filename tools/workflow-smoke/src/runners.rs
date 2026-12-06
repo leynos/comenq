@@ -11,8 +11,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde_yaml::Value;
 use thiserror::Error;
+
+mod declaration;
+
+pub(crate) use declaration::{DeclaredJob, DeclaredWorkflow};
 
 use crate::github::Job;
 
@@ -28,156 +31,6 @@ pub(crate) trait WorkflowSource {
     ///
     /// Returns the I/O error when the document cannot be read.
     fn read(&self, path: &Path) -> std::io::Result<String>;
-}
-
-/// A declared job and the labels it requests.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DeclaredJob {
-    /// The job name, prefixed with its caller for a reusable-workflow job.
-    pub(crate) name: String,
-    /// The runner labels the job requests.
-    pub(crate) labels: BTreeSet<String>,
-}
-
-/// The jobs a workflow declares, including local reusable callees.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct DeclaredWorkflow {
-    /// The declared jobs.
-    pub(crate) jobs: Vec<DeclaredJob>,
-}
-
-impl DeclaredWorkflow {
-    /// Load `workflow` and every local reusable workflow it calls.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`RunnerError`] when a file cannot be read or parsed, a job
-    /// has no literal `runs-on`, or a local callee is missing.
-    pub(crate) fn load(
-        source: &dyn WorkflowSource,
-        root: &Path,
-        workflow: &Path,
-    ) -> Result<Self, RunnerError> {
-        let loader = Loader { source, root };
-        let mut declared = Self::default();
-        loader.collect(&mut declared, workflow, "")?;
-        Ok(declared)
-    }
-}
-
-/// Reads one checkout's workflow tree, following local reusable callees.
-struct Loader<'a> {
-    /// The workflow document source.
-    source: &'a dyn WorkflowSource,
-    /// The checkout root that local callee paths resolve against.
-    root: &'a Path,
-}
-
-impl Loader<'_> {
-    fn collect(
-        &self,
-        declared: &mut DeclaredWorkflow,
-        path: &Path,
-        prefix: &str,
-    ) -> Result<(), RunnerError> {
-        let text = self.source.read(path).map_err(|source| RunnerError::Read {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        let document: Value = serde_yaml::from_str(&text).map_err(|source| RunnerError::Parse {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        let jobs = document
-            .get("jobs")
-            .and_then(Value::as_mapping)
-            .ok_or_else(|| RunnerError::NoJobs {
-                path: path.to_path_buf(),
-            })?;
-        for (key, job) in jobs {
-            let Some(job_id) = key.as_str() else {
-                return Err(RunnerError::NonStringJob {
-                    path: path.to_path_buf(),
-                });
-            };
-            let name = job.get("name").and_then(Value::as_str).unwrap_or(job_id);
-            let full_name = qualify(prefix, name);
-            if let Some(uses) = job.get("uses").and_then(Value::as_str) {
-                if let Some(relative) = uses.strip_prefix("./") {
-                    let callee = self.root.join(relative);
-                    self.collect(declared, &callee, &full_name)?;
-                }
-                continue;
-            }
-            let labels =
-                parse_runs_on(job.get("runs-on")).map_err(|error| error.into_runner(&full_name))?;
-            declared.jobs.push(DeclaredJob {
-                name: full_name,
-                labels,
-            });
-        }
-        Ok(())
-    }
-}
-
-fn qualify(prefix: &str, name: &str) -> String {
-    if prefix.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{prefix} / {name}")
-    }
-}
-
-enum LabelError {
-    Missing,
-    Unsupported(String),
-    Empty,
-}
-
-impl LabelError {
-    fn into_runner(self, job: &str) -> RunnerError {
-        match self {
-            Self::Missing => RunnerError::MissingRunsOn {
-                job: job.to_owned(),
-            },
-            Self::Unsupported(value) => RunnerError::UnsupportedRunsOn {
-                job: job.to_owned(),
-                value,
-            },
-            Self::Empty => RunnerError::EmptyRunsOn {
-                job: job.to_owned(),
-            },
-        }
-    }
-}
-
-fn parse_runs_on(value: Option<&Value>) -> Result<BTreeSet<String>, LabelError> {
-    let value = value.ok_or(LabelError::Missing)?;
-    let labels: BTreeSet<String> = match value {
-        Value::String(label) => one_label(label)?,
-        Value::Sequence(items) => {
-            let mut labels = BTreeSet::new();
-            for item in items {
-                let label = item
-                    .as_str()
-                    .ok_or_else(|| LabelError::Unsupported(format!("{item:?}")))?;
-                labels.extend(one_label(label)?);
-            }
-            labels
-        }
-        other => return Err(LabelError::Unsupported(format!("{other:?}"))),
-    };
-    if labels.is_empty() {
-        return Err(LabelError::Empty);
-    }
-    Ok(labels)
-}
-
-fn one_label(label: &str) -> Result<BTreeSet<String>, LabelError> {
-    if label.contains("${{") {
-        return Err(LabelError::Unsupported(label.to_owned()));
-    }
-    Ok(BTreeSet::from([label.to_owned()]))
 }
 
 /// A runner as GitHub reported it.
@@ -242,12 +95,13 @@ pub(crate) fn verify(
             .ok_or_else(|| RunnerError::MissingRunnerName {
                 job: job.name.clone(),
             })?;
-        let offending = offending_labels(&labels, prefix);
-        if !offending.is_empty() {
+        if let Some(prefix) = prefix
+            && !labels.iter().any(|label| label.starts_with(prefix))
+        {
             return Err(RunnerError::LabelPrefix {
                 job: job.name.clone(),
-                prefix: prefix.unwrap_or_default().to_owned(),
-                offending,
+                prefix: prefix.to_owned(),
+                requested: job.labels.clone(),
             });
         }
         verification.records.push(RunnerRecord {
@@ -257,7 +111,34 @@ pub(crate) fn verify(
             labels: job.labels.clone(),
         });
     }
+    require_unconditional_jobs(declared, jobs)?;
     Ok(verification)
+}
+
+/// Require every declared non-conditional job to appear in the observed set.
+fn require_unconditional_jobs(
+    declared: &DeclaredWorkflow,
+    jobs: &[Job],
+) -> Result<(), RunnerError> {
+    for declared_job in &declared.jobs {
+        if declared_job.conditional {
+            continue;
+        }
+        let appeared = jobs
+            .iter()
+            .any(|job| name_matches(&job.name, &declared_job.name));
+        if !appeared {
+            return Err(RunnerError::MissingDeclaredJob {
+                job: declared_job.name.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn name_matches(observed: &str, declared: &str) -> bool {
+    observed == declared
+        || template_prefix(declared).is_some_and(|prefix| observed.starts_with(prefix))
 }
 
 fn declared_sets(declared: &DeclaredWorkflow) -> Vec<BTreeSet<String>> {
@@ -291,17 +172,6 @@ fn template_prefix(name: &str) -> Option<&str> {
     name.split_once("${{")
         .map(|(prefix, _)| prefix.trim_end())
         .filter(|prefix| !prefix.is_empty())
-}
-
-fn offending_labels(labels: &BTreeSet<String>, prefix: Option<&str>) -> Vec<String> {
-    let Some(prefix) = prefix else {
-        return Vec::new();
-    };
-    labels
-        .iter()
-        .filter(|label| !label.starts_with(prefix))
-        .cloned()
-        .collect()
 }
 
 fn render_sets(sets: &[std::collections::BTreeSet<String>]) -> Vec<String> {
@@ -379,15 +249,21 @@ pub(crate) enum RunnerError {
         /// The job name.
         job: String,
     },
-    /// A label does not carry the required prefix.
-    #[error("job {job} ran on labels {offending:?}, which do not start with {prefix:?}")]
+    /// No requested label carries the required prefix.
+    #[error("job {job} requested labels {requested:?}, none of which starts with {prefix:?}")]
     LabelPrefix {
         /// The job name.
         job: String,
         /// The required prefix.
         prefix: String,
-        /// The offending labels.
-        offending: Vec<String>,
+        /// The requested labels.
+        requested: Vec<String>,
+    },
+    /// A declared non-conditional job did not appear in the run.
+    #[error("the declared job {job:?} did not appear in the run")]
+    MissingDeclaredJob {
+        /// The job name.
+        job: String,
     },
 }
 

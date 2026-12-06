@@ -46,6 +46,7 @@ fn declare(job: &str, labels: &[&str]) -> DeclaredWorkflow {
         jobs: vec![DeclaredJob {
             name: job.to_owned(),
             labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+            conditional: false,
         }],
     }
 }
@@ -170,7 +171,7 @@ fn verify_accepts_declared_labels_and_a_runner() {
 
 #[test]
 fn verify_separates_skipped_jobs() {
-    let declared = declare("build", &["ubuntu-latest"]);
+    let declared = declare("publish", &["ubuntu-latest"]);
     let mut skipped = observed("publish", &["ubuntu-latest"], None);
     skipped.conclusion = Some("skipped".to_owned());
     let verification = verify(&declared, &[skipped], None).expect("a skipped job needs no runner");
@@ -207,10 +208,12 @@ fn verify_rejects_labels_borrowed_from_another_job() {
             DeclaredJob {
                 name: "metadata".to_owned(),
                 labels: BTreeSet::from(["ubuntu-latest".to_owned()]),
+                conditional: false,
             },
             DeclaredJob {
                 name: "build".to_owned(),
                 labels: BTreeSet::from(["namespace-profile-default".to_owned()]),
+                conditional: false,
             },
         ],
     };
@@ -226,6 +229,7 @@ fn verify_matches_a_templated_matrix_job() {
         jobs: vec![DeclaredJob {
             name: "release / Build ${{ matrix.bin }} for ${{ matrix.target }}".to_owned(),
             labels: BTreeSet::from(["namespace-profile-default".to_owned()]),
+            conditional: false,
         }],
     };
     let observed = observed(
@@ -300,4 +304,38 @@ fn the_real_release_dry_run_workflow_is_understood() {
     for job in &declared.jobs {
         assert_eq!(job.labels, BTreeSet::from(["ubuntu-latest".to_owned()]));
     }
+}
+
+#[test]
+fn verify_accepts_one_prefixed_label_among_several() {
+    let labels = ["namespace-profile-default", "linux"];
+    let declared = declare("build", &labels);
+    verify(
+        &declared,
+        &[observed("build", &labels, Some("namespace-runner-1"))],
+        Some("namespace-profile-"),
+    )
+    .expect("at least one requested label carries the prefix");
+}
+
+#[test]
+fn verify_rejects_a_missing_declared_job() {
+    let declared = declare("build", &["ubuntu-latest"]);
+    let error = verify(&declared, &[], None).expect_err("the declared job never appeared");
+    match error {
+        RunnerError::MissingDeclaredJob { job } => assert_eq!(job, "build"),
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[test]
+fn a_conditional_declared_job_may_be_absent() {
+    let declared = DeclaredWorkflow {
+        jobs: vec![DeclaredJob {
+            name: "publish".to_owned(),
+            labels: BTreeSet::from(["ubuntu-latest".to_owned()]),
+            conditional: true,
+        }],
+    };
+    verify(&declared, &[], None).expect("a conditional job may not appear");
 }

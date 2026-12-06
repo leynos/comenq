@@ -32,6 +32,43 @@ pub(crate) fn wait_within_tolerance(observed: Duration, delay_minutes: u32) -> b
     (lower..=upper).contains(&observed)
 }
 
+/// The checkout's HEAD revision, when it can be read.
+///
+/// Runner evidence is only meaningful for the revision the harness read its
+/// workflow YAML from, so the revision is captured at the composition edge.
+pub(crate) fn local_revision(root: &Path) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let revision = String::from_utf8(output.stdout).ok()?;
+    let revision = revision.trim();
+    (!revision.is_empty()).then(|| revision.to_owned())
+}
+
+/// Refuse runner evidence when the run's revision is not the local checkout.
+pub(crate) fn bind_revision(observation: &Observation, local: Option<&str>) -> Result<(), String> {
+    let Some(local) = local else {
+        return Err(
+            "the local checkout revision is unknown, so runner evidence cannot be bound to it"
+                .to_owned(),
+        );
+    };
+    match observation.run.head_sha.as_deref() {
+        Some(head) if head == local => Ok(()),
+        Some(head) => Err(format!(
+            "the run executed {head}, but the local checkout is {local}; runner evidence \
+             would describe different YAML"
+        )),
+        None => Err("the run did not report the revision it executed".to_owned()),
+    }
+}
+
 /// The checkout root that local reusable-workflow paths resolve against.
 pub(crate) fn repo_root(config: &Config) -> PathBuf {
     config

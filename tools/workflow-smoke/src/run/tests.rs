@@ -7,13 +7,13 @@
 
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicUsize, Ordering},
 };
 
 use mockall::predicate::{always, eq};
 use serde_json::json;
 
-use crate::github::{DispatchOutcome, GitHubError, MockGitHubApi, RunFilter};
+use crate::github::{DispatchOutcome, MockGitHubApi, RunFilter};
 
 use super::test_support::{budget, now, run};
 use super::{DispatchSpec, RunError, dispatch};
@@ -50,7 +50,7 @@ async fn returned_run_details_are_verified_by_title() {
     assert_eq!(owned.run_id(), 7);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_204_dispatch_filters_runs_from_the_supplied_time() {
     let dispatched_at = now();
     let mut api = MockGitHubApi::new();
@@ -77,90 +77,7 @@ async fn a_204_dispatch_filters_runs_from_the_supplied_time() {
     assert_eq!(owned.run_id(), 7);
 }
 
-#[tokio::test]
-async fn a_verification_failure_cancels_the_returned_run() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let mut api = MockGitHubApi::new();
-    api.expect_dispatch_workflow().returning(|_, _, _| {
-        Ok(DispatchOutcome::Run {
-            id: 7,
-            html_url: None,
-        })
-    });
-    api.expect_cancel_run()
-        .with(eq(7))
-        .times(1)
-        .returning(|_| Ok(()));
-    let counter = Arc::clone(&calls);
-    api.expect_get_run().returning(move |_| {
-        if counter.fetch_add(1, Ordering::SeqCst) == 0 {
-            Err(GitHubError::Transport("boom".to_owned()))
-        } else {
-            Ok(run("completed", Some("cancelled"), "unrelated"))
-        }
-    });
-
-    let error = dispatch(
-        &api,
-        DispatchSpec {
-            workflow: "release-dry-run.yml",
-            git_ref: "main",
-            token: "smoke-token",
-            budget: budget(20, 60),
-        },
-        json!({}),
-        now(),
-    )
-    .await
-    .err()
-    .expect("the verification failure is fatal");
-
-    assert!(matches!(error, RunError::Verification { run_id: 7, .. }));
-}
-
-#[tokio::test]
-async fn a_mismatched_title_cancels_the_returned_run() {
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let mut api = MockGitHubApi::new();
-    api.expect_dispatch_workflow().returning(|_, _, _| {
-        Ok(DispatchOutcome::Run {
-            id: 7,
-            html_url: None,
-        })
-    });
-    let flag = Arc::clone(&cancelled);
-    api.expect_cancel_run().with(eq(7)).returning(move |_| {
-        flag.store(true, Ordering::SeqCst);
-        Ok(())
-    });
-    let flag = Arc::clone(&cancelled);
-    api.expect_get_run().returning(move |_| {
-        if flag.load(Ordering::SeqCst) {
-            Ok(run("completed", Some("cancelled"), "unrelated"))
-        } else {
-            Ok(run("queued", None, "unrelated"))
-        }
-    });
-
-    let error = dispatch(
-        &api,
-        DispatchSpec {
-            workflow: "release-dry-run.yml",
-            git_ref: "main",
-            token: "smoke-token",
-            budget: budget(20, 60),
-        },
-        json!({}),
-        now(),
-    )
-    .await
-    .err()
-    .expect("the title mismatch is fatal");
-
-    assert!(matches!(error, RunError::Correlation { run_id: 7, .. }));
-}
-
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_204_dispatch_locates_the_single_matching_run() {
     let mut api = MockGitHubApi::new();
     api.expect_dispatch_workflow()
@@ -255,10 +172,10 @@ async fn a_204_dispatch_waits_for_the_run_to_appear() {
         now(),
     )
     .await
-    .expect("the run appears after one retry");
+    .expect("two agreeing listings own the run");
 
     assert_eq!(owned.run_id(), 7);
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
 }
 
 #[tokio::test]
@@ -289,5 +206,9 @@ async fn a_204_dispatch_with_two_matches_is_rejected() {
     .err()
     .expect("an ambiguous dispatch is fatal");
 
-    assert!(matches!(error, RunError::AmbiguousCorrelation { count: 3 }));
+    assert!(matches!(
+        error,
+        RunError::AmbiguousCorrelation { count: 3, .. }
+    ));
+    assert!(error.to_string().contains("none was cancelled"));
 }

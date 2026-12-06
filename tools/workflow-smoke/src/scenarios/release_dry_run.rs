@@ -15,7 +15,7 @@ use crate::{
     release_baseline::ReleaseBaseline,
     report::{ExitStatus, ScenarioReport},
     run::{self, Observation, PollBudget, PollOutcome},
-    runners::{self, DeclaredWorkflow, WorkflowSource},
+    runners::{self, DeclaredWorkflow},
 };
 
 use super::{ScenarioDeps, ScenarioOutcome, support};
@@ -42,18 +42,53 @@ const EXPECTED_BUILDS: [&str; 4] = [
 
 /// Run the release dry-run scenario.
 pub(crate) async fn run<'a>(config: &Config, deps: &'a ScenarioDeps<'a>) -> ScenarioOutcome {
+    let baseline = match capture_baseline(deps).await {
+        Ok(baseline) => baseline,
+        Err(failure) => return *failure,
+    };
+    let (owned, outcome) = match dispatch_and_poll(config, deps, &baseline).await {
+        Ok(result) => result,
+        Err(failure) => return *failure,
+    };
+    finish(config, deps, &baseline, Finished { owned, outcome }).await
+}
+
+/// A run the harness owned and the poll that ended it.
+struct Finished<'a> {
+    /// The owned run.
+    owned: run::OwnedRun<'a>,
+    /// The terminal poll outcome.
+    outcome: PollOutcome,
+}
+
+/// Record the visible releases before anything is dispatched.
+async fn capture_baseline(
+    deps: &ScenarioDeps<'_>,
+) -> Result<ReleaseBaseline, Box<ScenarioOutcome>> {
     let context = support::ScenarioContext {
         scenario: SCENARIO,
         token: deps.token,
     };
-    let baseline = match ReleaseBaseline::capture_visible(deps.api).await {
-        Ok(baseline) => baseline,
-        Err(error) => {
-            return support::failure_without_run(
+    ReleaseBaseline::capture_visible(deps.api)
+        .await
+        .map_err(|error| {
+            Box::new(support::failure_without_run(
                 &context,
                 format!("could not record the release baseline: {error}"),
-            );
-        }
+            ))
+        })
+}
+
+/// Dispatch the workflow and follow the run, checking side effects if the poll
+/// itself fails.
+async fn dispatch_and_poll<'a>(
+    config: &Config,
+    deps: &'a ScenarioDeps<'a>,
+    baseline: &ReleaseBaseline,
+) -> Result<(run::OwnedRun<'a>, PollOutcome), Box<ScenarioOutcome>> {
+    let context = support::ScenarioContext {
+        scenario: SCENARIO,
+        token: deps.token,
     };
     let inputs = json!({"correlation_id": deps.token});
     let spec = run::DispatchSpec {
@@ -65,7 +100,10 @@ pub(crate) async fn run<'a>(config: &Config, deps: &'a ScenarioDeps<'a>) -> Scen
     let mut owned = match run::dispatch(deps.api, spec, inputs, deps.dispatched_at).await {
         Ok(owned) => owned,
         Err(error) => {
-            return support::failure_without_run(&context, error.to_string());
+            return Err(Box::new(support::failure_without_run(
+                &context,
+                error.to_string(),
+            )));
         }
     };
     let outcome = match owned.poll().await {
@@ -74,20 +112,47 @@ pub(crate) async fn run<'a>(config: &Config, deps: &'a ScenarioDeps<'a>) -> Scen
             owned.cancel().await;
             let mut failure = support::failure_with_owned(&context, &owned, error.to_string());
             let side_effects =
-                check_side_effects(deps.api, &baseline, &owned, &mut failure.report).await;
-            return combine_failure(failure, side_effects);
+                check_side_effects(deps.api, baseline, &owned, &mut failure.report).await;
+            return Err(Box::new(combine_failure(failure, side_effects)));
         }
+    };
+    Ok((owned, outcome))
+}
+
+/// Validate the finished run and every side effect, then build the outcome.
+async fn finish<'a>(
+    config: &Config,
+    deps: &'a ScenarioDeps<'a>,
+    baseline: &ReleaseBaseline,
+    finished: Finished<'a>,
+) -> ScenarioOutcome {
+    let Finished { owned, outcome } = finished;
+    let context = support::ScenarioContext {
+        scenario: SCENARIO,
+        token: deps.token,
     };
     let observation = outcome.observation().clone();
     let mut report = support::report_for(&context, &owned, &observation);
     report.notes.push(baseline.visibility_note());
-    if let Some(status) = terminal_status(&outcome, &mut report) {
-        if let Some(note) = owned.interruption_note() {
-            report
-                .notes
-                .push(format!("the final observation failed: {note}"));
+    let validation = match terminal_status(&outcome, &mut report) {
+        Some(status) => Err((status, owned.interruption_note().map(str::to_owned))),
+        None => validate_run(config, deps, &observation, &mut report)
+            .map_err(|detail| (ExitStatus::Failure, Some(detail))),
+    };
+    let side_effects = check_side_effects(deps.api, baseline, &owned, &mut report).await;
+    finish_outcome(&owned, report, validation, side_effects)
+}
+
+fn finish_outcome(
+    owned: &run::OwnedRun<'_>,
+    mut report: ScenarioReport,
+    validation: Result<(), (ExitStatus, Option<String>)>,
+    side_effects: Result<(), String>,
+) -> ScenarioOutcome {
+    if let Err((status, note)) = validation {
+        if let Some(note) = note {
+            report.notes.push(note);
         }
-        let side_effects = check_side_effects(deps.api, &baseline, &owned, &mut report).await;
         return match side_effects {
             Ok(()) => ScenarioOutcome {
                 report,
@@ -97,19 +162,13 @@ pub(crate) async fn run<'a>(config: &Config, deps: &'a ScenarioDeps<'a>) -> Scen
             Err(detail) => support::fail(report, detail),
         };
     }
-    let validation = validate_run(config, deps.workflows, &observation, &mut report);
-    let side_effects = check_side_effects(deps.api, &baseline, &owned, &mut report).await;
-    match (validation, side_effects) {
-        (Ok(()), Ok(())) => ScenarioOutcome {
+    match side_effects {
+        Ok(()) => ScenarioOutcome {
             report,
             status: ExitStatus::Pass,
             interrupted: false,
         },
-        (Err(detail), Ok(())) | (Ok(()), Err(detail)) => support::fail(report, detail),
-        (Err(validation), Err(side_effects)) => support::fail(
-            report,
-            format!("{validation}; side-effect check failed: {side_effects}"),
-        ),
+        Err(detail) => support::fail(report, detail),
     }
 }
 
@@ -153,14 +212,14 @@ fn combine_failure(
 
 fn validate_run(
     config: &Config,
-    workflows: &dyn WorkflowSource,
+    deps: &ScenarioDeps<'_>,
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
     if observation.conclusion() != "success" {
         return Err(format!("the run concluded {}", observation.conclusion()));
     }
-    verify_runners(config, workflows, observation, report)?;
+    verify_runners(config, deps, observation, report)?;
     check_structure(&observation.jobs)
 }
 
@@ -223,12 +282,13 @@ fn terminal_status(outcome: &PollOutcome, report: &mut ScenarioReport) -> Option
 
 fn verify_runners(
     config: &Config,
-    workflows: &dyn WorkflowSource,
+    deps: &ScenarioDeps<'_>,
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
+    support::bind_revision(observation, deps.local_revision.as_deref())?;
     let declared = DeclaredWorkflow::load(
-        workflows,
+        deps.workflows,
         &support::repo_root(config),
         &support::workflow_path(config, WORKFLOW),
     )
@@ -291,6 +351,8 @@ fn require_conclusion(job: &Job, expected: &str, name: &str) -> Result<(), Strin
     }
 }
 
+#[cfg(test)]
+mod side_effect_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]

@@ -106,6 +106,8 @@ async fn a_failed_run_fails_without_cancelling_a_completed_run() {
     expect_completed_run(&mut api, Arc::clone(&store), "failure");
     api.expect_list_jobs()
         .returning(|_| Ok(vec![job("skipped", 1)]));
+    api.expect_list_issue_comments()
+        .returning(|_, _| Ok(Vec::new()));
 
     let outcome = run(&config(1, false), &deps(&api)).await;
 
@@ -116,6 +118,40 @@ async fn a_failed_run_fails_without_cancelling_a_completed_run() {
             .notes
             .iter()
             .any(|note| note.contains("concluded failure"))
+    );
+}
+
+#[tokio::test]
+async fn a_dry_run_checks_for_a_comment_even_when_the_run_failed() {
+    let store = Arc::new(Mutex::new(String::new()));
+    let mut api = MockGitHubApi::new();
+    capture_token(&mut api, Arc::clone(&store));
+    expect_completed_run(&mut api, Arc::clone(&store), "failure");
+    api.expect_list_jobs()
+        .returning(|_| Ok(vec![job("skipped", 1)]));
+    let comments_store = Arc::clone(&store);
+    api.expect_list_issue_comments().returning(move |_, _| {
+        let token = comments_store.lock().expect("token store lock").clone();
+        Ok(vec![token_comment(9, &token)])
+    });
+
+    let outcome = run(&config(1, false), &deps(&api)).await;
+
+    assert_eq!(outcome.status, ExitStatus::Failure);
+    assert!(
+        outcome
+            .report
+            .notes
+            .iter()
+            .any(|note| note.contains("concluded failure"))
+    );
+    assert!(
+        outcome
+            .report
+            .notes
+            .iter()
+            .any(|note| note.contains("left a token-bearing comment")),
+        "the failed run's comment must still be reported"
     );
 }
 

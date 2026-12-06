@@ -205,3 +205,33 @@ proptest! {
         }
     }
 }
+
+#[rstest]
+fn a_delay_that_cannot_fit_the_run_budget_is_refused(mut setup: Setup) {
+    setup.cli.delay_minutes = 340;
+    setup.cli.run_timeout_minutes = 60;
+
+    let error = Config::from_cli(setup.cli, true, Some("token".to_owned()))
+        .err()
+        .expect("the wait cannot finish inside the run budget");
+
+    match error {
+        ConfigError::DelayExceedsRunTimeout {
+            requested,
+            max,
+            run_timeout_minutes,
+        } => {
+            assert_eq!(requested, 340);
+            assert_eq!(max, 50);
+            assert_eq!(run_timeout_minutes, 60);
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[test]
+fn the_maximum_delay_keeps_setup_headroom() {
+    assert_eq!(super::maximum_delay_minutes(60), 50);
+    assert_eq!(super::maximum_delay_minutes(10), 0);
+    assert_eq!(super::maximum_delay_minutes(1_000), 340);
+}

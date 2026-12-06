@@ -194,3 +194,54 @@ pub(super) fn encode(value: &str) -> String {
     }
     encoded
 }
+
+/// A GitHub listing page that advertises how many items exist in total.
+pub(super) trait CountedPage {
+    /// The item carried by the page.
+    type Item;
+
+    /// The total count GitHub reported, when it did.
+    fn total_count(&self) -> Option<u64>;
+    /// Take the page's items.
+    fn into_items(self) -> Vec<Self::Item>;
+    /// The total count, by shared reference.
+    fn total_ref(&self) -> Option<u64> {
+        self.total_count()
+    }
+}
+
+impl CountedPage for RunList {
+    type Item = WorkflowRun;
+
+    fn total_count(&self) -> Option<u64> {
+        self.total_count
+    }
+
+    fn into_items(self) -> Vec<WorkflowRun> {
+        self.workflow_runs
+    }
+}
+
+impl CountedPage for JobList {
+    type Item = Job;
+
+    fn total_count(&self) -> Option<u64> {
+        self.total_count
+    }
+
+    fn into_items(self) -> Vec<Job> {
+        self.jobs
+    }
+}
+
+impl CountedPage for ArtifactList {
+    type Item = Artifact;
+
+    fn total_count(&self) -> Option<u64> {
+        self.total_count
+    }
+
+    fn into_items(self) -> Vec<Artifact> {
+        self.artifacts
+    }
+}
