@@ -55,19 +55,35 @@ fn stub_script(extra: &str) -> String {
 
 /// Stub fragment that reports the user manager's resolved environment.
 ///
-/// systemd prints space-separated assignments, quotes an entry and escapes
-/// `\\`, `"`, `$`, tabs, and newlines when needed. The stub reproduces that
-/// formatting so the guide's parser is exercised against realistic output;
+/// systemd prints space-separated assignments, quotes an entry, escapes a
+/// fixed set of characters with C escapes, and prints every other control
+/// character as three octal digits. The stub reproduces that formatting so
+/// the guide's parser is exercised against realistic output;
 /// `STUB_QUEUE_BEFORE` and `STUB_QUEUE_AFTER` add further assignments.
 const SHOW_QUEUE: &str = concat!(
     "format_entry() {\n",
     "  case \"$1\" in\n",
     "    '') ;;\n",
     "    *[!A-Za-z0-9_./:@,+%#{}~^=-]*)\n",
-    "      value=$(printf '%s' \"$1\" |\n",
-    "        sed -z -e 's/\\\\/\\\\\\\\/g' -e 's/\"/\\\\\"/g' -e 's/\\$/\\\\$/g' \\\n",
-    "          -e 's/`/\\\\`/g' -e 's/\\t/\\\\t/g' -e 's/\\r/\\\\r/g' \\\n",
-    "          -e 's/\\n/\\\\n/g')\n",
+    "      value=$(printf '%s' \"$1\" | od -An -v -to1 | tr -s ' ' '\\n' |\n",
+    "        while read -r octet; do\n",
+    "          case $octet in\n",
+    "            '') ;;\n",
+    "            134) printf '%s' '\\\\' ;;\n",
+    "            042) printf '%s' '\\\"' ;;\n",
+    "            044) printf '%s' '\\$' ;;\n",
+    "            140) printf '%s' '\\`' ;;\n",
+    "            007) printf '%s' '\\a' ;;\n",
+    "            010) printf '%s' '\\b' ;;\n",
+    "            011) printf '%s' '\\t' ;;\n",
+    "            012) printf '%s' '\\n' ;;\n",
+    "            013) printf '%s' '\\v' ;;\n",
+    "            014) printf '%s' '\\f' ;;\n",
+    "            015) printf '%s' '\\r' ;;\n",
+    "            00[1-6]|01[6-9]|02[0-9]|03[0-7]|177) printf '\\\\%s' \"$octet\" ;;\n",
+    "            *) printf \"\\\\$octet\" ;;\n",
+    "          esac\n",
+    "        done)\n",
     "      entries=\"$entries \\\"$value\\\"\"\n",
     "      ;;\n",
     "    *) entries=\"$entries $1\" ;;\n",

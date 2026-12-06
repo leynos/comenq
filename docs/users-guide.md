@@ -282,19 +282,24 @@ decode_environment() {
   while [ -n "$input" ]; do
     char=${input:0:1}
     input=${input:1}
-    case $char in
-      \\) char=${input:0:1}
-          input=${input:1}
-          case $char in
-            a) char=$'\a' ;;
-            b) char=$'\b' ;;
-            f) char=$'\f' ;;
-            n) char=$'\n' ;;
-            r) char=$'\r' ;;
-            t) char=$'\t' ;;
-            v) char=$'\v' ;;
-          esac ;;
-    esac
+    if [ "$char" = '\' ]; then
+      char=${input:0:1}
+      input=${input:1}
+      case $char in
+        a) char=$'\a' ;;
+        b) char=$'\b' ;;
+        f) char=$'\f' ;;
+        n) char=$'\n' ;;
+        r) char=$'\r' ;;
+        t) char=$'\t' ;;
+        v) char=$'\v' ;;
+        [0-7])
+          # systemd prints other control characters as three-digit octal.
+          printf -v char "\\$char${input:0:2}"
+          input=${input:2}
+          ;;
+      esac
+    fi
     output+=$char
   done
   printf '%s' "$output"
@@ -338,8 +343,11 @@ queue_path=
 while IFS= read -r assignment; do
   case $assignment in
     COMENQD_QUEUE_PATH=*)
+      # The sentinel keeps a trailing newline that command substitution
+      # would otherwise strip.
       queue_path=$(decode_environment \
-        "${assignment#COMENQD_QUEUE_PATH=}")
+        "${assignment#COMENQD_QUEUE_PATH=}"; printf x)
+      queue_path=${queue_path%x}
       ;;
   esac
 done <<< "$(split_environment "$environment")"

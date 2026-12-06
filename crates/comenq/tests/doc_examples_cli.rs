@@ -290,9 +290,10 @@ async fn foreground_run_uses_the_service_manager_queue_path() -> Result<(), Box<
     let examples = parse(USERS_GUIDE)?;
     let example = foreground_run_example(&examples)?;
     let fixture = Fixture::new().await?;
-    let queue_path = fixture
-        .root()
-        .join("state dir/$dollar/back\\slash/\"quote\"/back`tick/line\nbreak/comenq/queue");
+    let queue_path = fixture.root().join(concat!(
+        "state dir/$dollar/back\\slash/\"quote\"/back`tick/",
+        "line\nbreak/tab\there/escape\x1bhere/\x7f/comenq/queue\n",
+    ));
     let queue_value = queue_path.display().to_string();
     let output = run_operational_example_with_env(
         example,
