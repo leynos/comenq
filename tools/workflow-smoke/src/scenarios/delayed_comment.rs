@@ -40,15 +40,21 @@ const COMMENT_AUTHOR: &str = "github-actions[bot]";
 pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome {
     let Some(pr_number) = config.pr_number else {
         return support::failure_without_run(
-            SCENARIO,
-            "none",
+            &support::ScenarioContext {
+                scenario: SCENARIO,
+                token: "none",
+            },
             "no pull request was configured".to_owned(),
         );
     };
     let dry_run = !config.comment_mode;
     let token = format!("workflow-smoke-{}", Uuid::new_v4());
+    let context = support::ScenarioContext {
+        scenario: SCENARIO,
+        token: &token,
+    };
     if !dry_run && let Err(detail) = check_comment_precondition(api, pr_number).await {
-        return support::failure_without_run(SCENARIO, &token, detail);
+        return support::failure_without_run(&context, detail);
     }
     let check = CommentCheck {
         api,
@@ -62,7 +68,7 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
         Err(failure) => return *failure,
     };
     let observation = outcome.observation().clone();
-    let mut report = support::report_for(SCENARIO, &token, &owned, &observation);
+    let mut report = support::report_for(&context, &owned, &observation);
     if let Some(status) = terminal_status(&outcome, &mut report) {
         cleanup_after_cancel(&check, &owned, &mut report).await;
         if let Some(note) = owned.interruption_note() {
@@ -103,12 +109,15 @@ async fn dispatch_and_poll<'a>(
         token: check.token,
         budget: poll_budget(config),
     };
+    let context = support::ScenarioContext {
+        scenario: SCENARIO,
+        token: check.token,
+    };
     let mut owned = match run::dispatch(check.api, spec, inputs).await {
         Ok(owned) => owned,
         Err(error) => {
             return Err(Box::new(support::failure_without_run(
-                SCENARIO,
-                check.token,
+                &context,
                 error.to_string(),
             )));
         }
@@ -117,8 +126,7 @@ async fn dispatch_and_poll<'a>(
         Ok(outcome) => outcome,
         Err(error) => {
             owned.cancel().await;
-            let mut failure =
-                support::failure_with_owned(SCENARIO, check.token, &owned, error.to_string());
+            let mut failure = support::failure_with_owned(&context, &owned, error.to_string());
             cleanup_after_cancel(check, &owned, &mut failure.report).await;
             return Err(Box::new(failure));
         }

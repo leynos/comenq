@@ -37,6 +37,10 @@ const EXPECTED_BUILDS: usize = 4;
 /// Run the release dry-run scenario.
 pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome {
     let token = format!("workflow-smoke-{}", Uuid::new_v4());
+    let context = support::ScenarioContext {
+        scenario: SCENARIO,
+        token: &token,
+    };
     let inputs = json!({"correlation_id": token});
     let spec = run::DispatchSpec {
         workflow: WORKFLOW,
@@ -47,18 +51,18 @@ pub(crate) async fn run(config: &Config, api: &dyn GitHubApi) -> ScenarioOutcome
     let mut owned = match run::dispatch(api, spec, inputs).await {
         Ok(owned) => owned,
         Err(error) => {
-            return support::failure_without_run(SCENARIO, &token, error.to_string());
+            return support::failure_without_run(&context, error.to_string());
         }
     };
     let outcome = match owned.poll().await {
         Ok(outcome) => outcome,
         Err(error) => {
             owned.cancel().await;
-            return support::failure_with_owned(SCENARIO, &token, &owned, error.to_string());
+            return support::failure_with_owned(&context, &owned, error.to_string());
         }
     };
     let observation = outcome.observation().clone();
-    let mut report = support::report_for(SCENARIO, &token, &owned, &observation);
+    let mut report = support::report_for(&context, &owned, &observation);
     if let Some(status) = terminal_status(&outcome, &mut report) {
         if let Some(note) = owned.interruption_note() {
             report

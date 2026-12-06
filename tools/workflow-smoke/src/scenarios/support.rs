@@ -31,16 +31,23 @@ pub(crate) fn workflow_path(config: &Config, file: &str) -> PathBuf {
     config.workflow_dir.join(file)
 }
 
+/// The scenario name and correlation token shared by report helpers.
+pub(crate) struct ScenarioContext<'a> {
+    /// The scenario name.
+    pub(crate) scenario: &'a str,
+    /// The correlation token.
+    pub(crate) token: &'a str,
+}
+
 /// Build the report for a run the harness owned.
 pub(crate) fn report_for(
-    scenario: &str,
-    token: &str,
+    context: &ScenarioContext<'_>,
     owned: &OwnedRun<'_>,
     observation: &Observation,
 ) -> ScenarioReport {
     ScenarioReport {
-        scenario: scenario.to_owned(),
-        token: token.to_owned(),
+        scenario: context.scenario.to_owned(),
+        token: context.token.to_owned(),
         run_id: owned.run_id(),
         html_url: owned.html_url().map(str::to_owned),
         status: observation.status().to_owned(),
@@ -63,10 +70,13 @@ pub(crate) fn report_for(
 }
 
 /// Build a report for a failure that happened before a run was owned.
-pub(crate) fn failure_without_run(scenario: &str, token: &str, detail: String) -> ScenarioOutcome {
+pub(crate) fn failure_without_run(
+    context: &ScenarioContext<'_>,
+    detail: String,
+) -> ScenarioOutcome {
     let report = ScenarioReport {
-        scenario: scenario.to_owned(),
-        token: token.to_owned(),
+        scenario: context.scenario.to_owned(),
+        token: context.token.to_owned(),
         run_id: 0,
         html_url: None,
         status: "not dispatched".to_owned(),
@@ -86,14 +96,13 @@ pub(crate) fn failure_without_run(scenario: &str, token: &str, detail: String) -
 
 /// Build a failure report for a run the harness owned and then lost.
 pub(crate) fn failure_with_owned(
-    scenario: &str,
-    token: &str,
+    context: &ScenarioContext<'_>,
     owned: &OwnedRun<'_>,
     detail: String,
 ) -> ScenarioOutcome {
     let report = ScenarioReport {
-        scenario: scenario.to_owned(),
-        token: token.to_owned(),
+        scenario: context.scenario.to_owned(),
+        token: context.token.to_owned(),
         run_id: owned.run_id(),
         html_url: owned.html_url().map(str::to_owned),
         status: "polling failed".to_owned(),
