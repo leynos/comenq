@@ -47,9 +47,17 @@ fn stub_script(extra: &str) -> String {
 }
 
 /// Stub fragment that reports the user manager's resolved queue path.
+///
+/// systemd quotes an environment entry whose value contains a space; the
+/// stub reproduces that formatting so the guide's parser is exercised.
 const SHOW_QUEUE: &str = concat!(
     "case \" $* \" in\n",
-    "  *\" show \"*) printf 'COMENQD_QUEUE_PATH=%s\\n' \"$STUB_QUEUE_PATH\" ;;\n",
+    "  *\" show \"*)\n",
+    "    case \"$STUB_QUEUE_PATH\" in\n",
+    "      *\" \"*) printf '\"COMENQD_QUEUE_PATH=%s\"\\n' \"$STUB_QUEUE_PATH\" ;;\n",
+    "      *) printf 'COMENQD_QUEUE_PATH=%s\\n' \"$STUB_QUEUE_PATH\" ;;\n",
+    "    esac\n",
+    "    ;;\n",
     "esac\n",
 );
 

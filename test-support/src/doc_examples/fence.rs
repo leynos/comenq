@@ -3,6 +3,11 @@
 //! This module locates opening and closing fences, strips container markers
 //! and their indentation, and extracts a fenced block's body with the opening
 //! indentation removed.
+//!
+//! [`Fence`] recognizes an opening or closing run and its info string,
+//! `container_fence` and `split_quote` unwrap block-quote and list containers,
+//! and `fence_body` collects the body. The parse loop in the parent module
+//! uses these while scanning a document.
 
 use std::borrow::Cow;
 

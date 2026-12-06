@@ -271,10 +271,9 @@ async fn exercise_operational_example(example: &DocExample) -> Result<(), Box<dy
     }
 }
 
-#[tokio::test]
-async fn foreground_run_uses_the_service_manager_queue_path() -> Result<(), Box<dyn Error>> {
-    let examples = parse(USERS_GUIDE)?;
-    let example = examples
+/// Return the foreground-run example from the guide.
+fn foreground_run_example(examples: &[DocExample]) -> Result<&DocExample, Box<dyn Error>> {
+    examples
         .iter()
         .find(|example| example.identifier == "foreground-run")
         .ok_or_else(|| {
@@ -282,9 +281,16 @@ async fn foreground_run_uses_the_service_manager_queue_path() -> Result<(), Box<
                 io::ErrorKind::NotFound,
                 "the foreground-run example is missing",
             )
-        })?;
+            .into()
+        })
+}
+
+#[tokio::test]
+async fn foreground_run_uses_the_service_manager_queue_path() -> Result<(), Box<dyn Error>> {
+    let examples = parse(USERS_GUIDE)?;
+    let example = foreground_run_example(&examples)?;
     let fixture = Fixture::new().await?;
-    let queue_path = fixture.root().join("state/comenq/queue");
+    let queue_path = fixture.root().join("state dir/comenq/queue");
     let queue_value = queue_path.display().to_string();
     let output = run_operational_example_with_env(
         example,
@@ -302,6 +308,25 @@ async fn foreground_run_uses_the_service_manager_queue_path() -> Result<(), Box<
     assert_eq!(
         stub_invocations(&log),
         expected_invocations_with_queue(example, fixture.root(), &fixture.home(), &queue_path)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn foreground_run_fails_without_a_manager_queue_path() -> Result<(), Box<dyn Error>> {
+    let examples = parse(USERS_GUIDE)?;
+    let example = foreground_run_example(&examples)?;
+    let fixture = Fixture::new().await?;
+    let output =
+        run_operational_example_with_env(example, &fixture, &[("STUB_QUEUE_PATH", "")]).await?;
+    assert!(
+        !output.status.success(),
+        "the example should fail without a queue path"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("does not set COMENQD_QUEUE_PATH"),
+        "unexpected stderr: {stderr}"
     );
     Ok(())
 }

@@ -275,9 +275,15 @@ does not inherit it. Read the unit's resolved value and pass it explicitly:
 
 <!-- tested-example: foreground-run -->
 ```bash
-queue_path=$(systemctl --user show comenqd.service \
-  --property=Environment --value |
-  tr ' ' '\n' | sed -n 's/^COMENQD_QUEUE_PATH=//p')
+environment=$(systemctl --user show comenqd.service \
+  --property=Environment --value)
+queue_path=$(printf '%s\n' "$environment" |
+  xargs -n1 printf '%s\n' |
+  sed -n 's/^COMENQD_QUEUE_PATH=//p')
+test -n "$queue_path" || {
+  echo "comenqd.service does not set COMENQD_QUEUE_PATH" >&2
+  exit 1
+}
 COMENQD_QUEUE_PATH="$queue_path" \
   comenqd --config ~/.config/comenqd/config.toml \
   --github-token-file ~/.config/comenqd/token
