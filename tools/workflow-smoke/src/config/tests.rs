@@ -259,3 +259,55 @@ fn the_step_summary_path_ignores_empty_values() {
         Some(PathBuf::from("/tmp/workflow-smoke-summary"))
     );
 }
+
+#[test]
+fn an_empty_optional_number_is_absent() {
+    assert_eq!(super::optional_number("VALUE", None).expect("absent"), None);
+    assert_eq!(
+        super::optional_number("VALUE", Some(String::new())).expect("empty"),
+        None
+    );
+    assert_eq!(
+        super::optional_number("VALUE", Some("12".to_owned())).expect("valid"),
+        Some(12)
+    );
+}
+
+#[test]
+fn an_invalid_optional_number_is_rejected() {
+    let error = match super::optional_number("COMENQ_SMOKE_PR_NUMBER", Some("abc".to_owned())) {
+        Err(error) => error,
+        Ok(_) => panic!("an invalid number is rejected"),
+    };
+
+    assert!(matches!(
+        error,
+        ConfigError::InvalidEnvironmentNumber { .. }
+    ));
+}
+
+#[rstest]
+fn a_run_budget_below_the_setup_margin_is_refused(mut setup: Setup) {
+    setup.cli.delay_minutes = 0;
+    setup.cli.run_timeout_minutes = 1;
+
+    let error = Config::from_cli(setup.cli, true, Some("token".to_owned()))
+        .err()
+        .expect("the budget cannot cover setup");
+
+    assert!(matches!(
+        error,
+        ConfigError::RunBudgetTooShort {
+            run_timeout_minutes: 1
+        }
+    ));
+}
+
+#[rstest]
+fn a_zero_delay_fits_a_ten_minute_budget(mut setup: Setup) {
+    setup.cli.delay_minutes = 0;
+    setup.cli.run_timeout_minutes = 10;
+
+    Config::from_cli(setup.cli, true, Some("token".to_owned()))
+        .expect("a zero delay needs no wait budget");
+}

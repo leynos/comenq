@@ -10,11 +10,88 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use crate::github::{Job, MockGitHubApi};
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+
+use crate::github::{
+    Artifact, DispatchOutcome, GitHubApi, GitHubError, IssueComment, Job, MockGitHubApi,
+    PullRequest, Release, RunFilter, WorkflowRun,
+};
 
 use super::PollOutcome;
+use super::RunError;
 use super::poll::poll_loop;
 use super::test_support::{budget, queued_job, run};
+
+/// A GitHub API whose reads can stall at a chosen point.
+struct StallingApi {
+    list_calls: AtomicUsize,
+    stall_first_get: bool,
+}
+
+#[async_trait]
+impl GitHubApi for StallingApi {
+    async fn dispatch_workflow(
+        &self,
+        _workflow: &str,
+        _git_ref: &str,
+        _inputs: serde_json::Value,
+    ) -> Result<DispatchOutcome, GitHubError> {
+        unimplemented!("polling never dispatches")
+    }
+
+    async fn get_run(&self, _run_id: u64) -> Result<WorkflowRun, GitHubError> {
+        if self.stall_first_get {
+            std::future::pending::<Result<WorkflowRun, GitHubError>>().await
+        } else {
+            Ok(run("queued", None, "Release Dry Run [smoke-token]"))
+        }
+    }
+
+    async fn list_runs(
+        &self,
+        _filter: &RunFilter,
+        _created_at: DateTime<Utc>,
+    ) -> Result<Vec<WorkflowRun>, GitHubError> {
+        unimplemented!("polling never lists runs")
+    }
+
+    async fn list_jobs(&self, _run_id: u64) -> Result<Vec<Job>, GitHubError> {
+        if self.list_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            Ok(vec![queued_job()])
+        } else {
+            std::future::pending::<Result<Vec<Job>, GitHubError>>().await
+        }
+    }
+
+    async fn list_artifacts(&self, _run_id: u64) -> Result<Vec<Artifact>, GitHubError> {
+        unimplemented!("polling never lists artefacts")
+    }
+
+    async fn list_releases(&self) -> Result<Vec<Release>, GitHubError> {
+        unimplemented!("polling never lists releases")
+    }
+
+    async fn cancel_run(&self, _run_id: u64) -> Result<(), GitHubError> {
+        unimplemented!("polling never cancels")
+    }
+
+    async fn get_pull_request(&self, _number: u64) -> Result<PullRequest, GitHubError> {
+        unimplemented!("polling never reads pull requests")
+    }
+
+    async fn list_issue_comments(
+        &self,
+        _number: u64,
+        _since: DateTime<Utc>,
+    ) -> Result<Vec<IssueComment>, GitHubError> {
+        unimplemented!("polling never lists comments")
+    }
+
+    async fn delete_issue_comment(&self, _comment_id: u64) -> Result<(), GitHubError> {
+        unimplemented!("polling never deletes comments")
+    }
+}
 
 #[tokio::test(start_paused = true)]
 async fn polling_observes_the_transition_to_completion() {
@@ -196,4 +273,62 @@ async fn a_queued_run_without_listed_jobs_reports_a_runner_fault() {
         matches!(outcome, PollOutcome::QueueTimeout(_)),
         "{outcome:?}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_observation_at_the_queue_deadline_is_a_runner_fault() {
+    let api = StallingApi {
+        list_calls: AtomicUsize::new(0),
+        stall_first_get: false,
+    };
+
+    let outcome = poll_loop(&api, 7, budget(20, 60))
+        .await
+        .expect("a queue deadline produces an outcome");
+
+    assert!(
+        matches!(outcome, PollOutcome::QueueTimeout(_)),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_observation_without_a_queue_timer_is_an_error() {
+    let api = StallingApi {
+        list_calls: AtomicUsize::new(0),
+        stall_first_get: true,
+    };
+
+    let error = poll_loop(&api, 7, budget(20, 60))
+        .await
+        .expect_err("a run-only deadline is an explicit error");
+
+    assert!(matches!(error, RunError::ObservationTimeout));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_runner_appearing_while_the_run_status_lags_clears_the_queue_timer() {
+    let mut api = MockGitHubApi::new();
+    api.expect_get_run()
+        .returning(|_| Ok(run("queued", None, "Release Dry Run [smoke-token]")));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    api.expect_list_jobs().returning(move |_| {
+        if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+            Ok(vec![queued_job()])
+        } else {
+            Ok(vec![Job {
+                name: "delayed-comment".to_owned(),
+                status: Some("in_progress".to_owned()),
+                runner_name: Some("runner-1".to_owned()),
+                ..Job::default()
+            }])
+        }
+    });
+
+    let outcome = poll_loop(&api, 7, budget(20, 60))
+        .await
+        .expect("polling succeeds");
+
+    assert!(matches!(outcome, PollOutcome::RunTimeout(_)), "{outcome:?}");
 }

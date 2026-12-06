@@ -32,13 +32,16 @@ offer.
   `dry-run` input and `dry_run` itself, so the protection does not depend on
   the metadata action alone.
 - `tools/workflow-smoke` is an opt-in Rust binary. It refuses to run without
-  `COMENQ_SMOKE_LIVE=1` and an explicit `--repo`, correlates the run it owns,
-  polls with separate queue and whole-run budgets, verifies runners against the
-  checkout YAML, compares visible releases and assets against a pre-dispatch
-  baseline, and leaves unexpected artefacts in place as evidence.
+  `COMENQ_SMOKE_LIVE=1` and an explicit repository (`--repo` or
+  `COMENQ_SMOKE_REPO`), correlates the run it owns, polls with separate queue
+  and whole-run budgets, verifies runners against the checkout YAML, compares
+  visible releases and assets against a pre-dispatch baseline, and leaves
+  unexpected artefacts in place as evidence.
 - Live execution is reachable only through `make smoke-workflows` and the
-  manual-only `workflow-smoke.yml`. It is outside `make all` and `make test`;
-  the static contracts and Cucumber scenarios remain unchanged.
+  manual-only `workflow-smoke.yml`. The workflow defaults to the release
+  dry-run scenario; a delayed-comment selection requires a PR number. Live
+  execution is outside `make all` and `make test`; the static contracts and
+  Cucumber scenarios remain unchanged.
 
 ## Consequences
 
@@ -49,7 +52,9 @@ offer.
   the workflows it covers.
 - The runner checks depend on the checkout matching the dispatched ref. The
   harness reads the run's `head_sha` and refuses runner evidence unless it
-  equals the local `HEAD`.
+  equals the local `HEAD` and the tracked workflow files have no uncommitted
+  changes. The ports and test seams are described under "Harness structure" in
+  the developers' guide.
 - A token without push access cannot see draft releases, so the release
   baseline covers only visible releases and assets; the report states whether
   any draft was visible.

@@ -15,6 +15,9 @@ use crate::github::{DispatchOutcome, GitHubApi, RunFilter, WorkflowRun};
 
 use super::{OwnedRun, PollBudget, RunError, title_contains};
 
+/// How many times a returned run is read before falling back to discovery.
+const RETURNED_READ_ATTEMPTS: u32 = 2;
+
 /// The fixed inputs of one workflow dispatch.
 pub(crate) struct DispatchSpec<'a> {
     /// The workflow file name.
@@ -37,38 +40,7 @@ pub(crate) struct DispatchSpec<'a> {
 /// Returns a [`RunError`] when dispatch fails, the post-dispatch run listing is
 /// empty or ambiguous, or a returned identifier cannot be verified and token
 /// discovery also fails.
-pub(crate) async fn dispatch<'a>(
-    api: &'a dyn GitHubApi,
-    spec: DispatchSpec<'_>,
-    inputs: serde_json::Value,
-    dispatched_at: DateTime<Utc>,
-) -> Result<OwnedRun<'a>, RunError> {
-    // Tests drive the budgets with a paused clock, so a signal future that
-    // never completes keeps the runtime free to advance time.
-    #[cfg(test)]
-    let shutdown = std::future::pending::<std::io::Result<()>>();
-    #[cfg(not(test))]
-    let shutdown = tokio::signal::ctrl_c();
-    let call = DispatchCall {
-        spec,
-        inputs,
-        dispatched_at,
-    };
-    dispatch_with(api, call, shutdown).await
-}
-
-/// One dispatch request: its fixed spec, inputs, and cut-off.
-pub(super) struct DispatchCall<'a> {
-    /// The workflow, ref, token, and budget.
-    pub(super) spec: DispatchSpec<'a>,
-    /// The workflow inputs.
-    pub(super) inputs: serde_json::Value,
-    /// The dispatch time that bounds discovery.
-    pub(super) dispatched_at: DateTime<Utc>,
-}
-
-/// Dispatch while remaining interruptible, including during discovery.
-pub(super) async fn dispatch_with<'a, F>(
+pub(crate) async fn dispatch<'a, F>(
     api: &'a dyn GitHubApi,
     call: DispatchCall<'_>,
     shutdown: F,
@@ -83,6 +55,16 @@ where
     }
 }
 
+/// One dispatch request: its fixed spec, inputs, and cut-off.
+pub(crate) struct DispatchCall<'a> {
+    /// The workflow, ref, token, and budget.
+    pub(crate) spec: DispatchSpec<'a>,
+    /// The workflow inputs.
+    pub(crate) inputs: serde_json::Value,
+    /// The dispatch time that bounds discovery.
+    pub(crate) dispatched_at: DateTime<Utc>,
+}
+
 async fn dispatch_inner<'a>(
     api: &'a dyn GitHubApi,
     call: DispatchCall<'_>,
@@ -92,6 +74,7 @@ async fn dispatch_inner<'a>(
         inputs,
         dispatched_at,
     } = call;
+    let deadline = Instant::now() + spec.budget.queue_timeout;
     match api
         .dispatch_workflow(spec.workflow, spec.git_ref, inputs)
         .await
@@ -105,14 +88,15 @@ async fn dispatch_inner<'a>(
                     id,
                     html_url,
                 },
+                deadline,
             )
             .await
         }
         // A lost, timed-out, or unparseable response may still have created a
         // run, and a 204 never names one. Ownership is only claimed by a
         // verified title match, so discovery runs before any failure.
-        Ok(DispatchOutcome::Accepted) => discover_run(api, &spec, dispatched_at).await,
-        Err(error) => match discover_run(api, &spec, dispatched_at).await {
+        Ok(DispatchOutcome::Accepted) => discover_run(api, &spec, dispatched_at, deadline).await,
+        Err(error) => match discover_run(api, &spec, dispatched_at, deadline).await {
             Ok(owned) => Ok(owned),
             Err(RunError::NoCorrelatedRun) => Err(RunError::DispatchOutcomeUnknown {
                 detail: error.to_string(),
@@ -143,9 +127,9 @@ async fn verify_returned<'a>(
     api: &'a dyn GitHubApi,
     spec: &DispatchSpec<'_>,
     request: DispatchRequest,
+    deadline: Instant,
 ) -> Result<OwnedRun<'a>, RunError> {
     let id = request.id;
-    let deadline = Instant::now() + spec.budget.queue_timeout;
     match read_returned(api, spec, id, deadline).await {
         ReturnedRead::Owned(run) => Ok(OwnedRun::new(
             api,
@@ -157,13 +141,16 @@ async fn verify_returned<'a>(
             fallback_to_discovery(
                 api,
                 spec,
-                request,
-                "its title did not carry the correlation token".to_owned(),
+                Unverified {
+                    request,
+                    detail: "its title did not carry the correlation token".to_owned(),
+                },
+                deadline,
             )
             .await
         }
         ReturnedRead::Unavailable(detail) => {
-            fallback_to_discovery(api, spec, request, detail).await
+            fallback_to_discovery(api, spec, Unverified { request, detail }, deadline).await
         }
     }
 }
@@ -185,10 +172,15 @@ async fn read_returned(
     deadline: Instant,
 ) -> ReturnedRead {
     let mut detail: String;
+    let mut attempts = 0u32;
     loop {
         match attempt_read(api, spec, id, deadline).await {
             ReadAttempt::Done(result) => return result,
             ReadAttempt::Retry(error) => detail = error,
+        }
+        attempts += 1;
+        if attempts >= RETURNED_READ_ATTEMPTS {
+            return ReturnedRead::Unavailable(detail);
         }
         if !sleep_within_budget(deadline, spec.budget.interval).await {
             return ReturnedRead::Unavailable(detail);
@@ -239,17 +231,25 @@ async fn sleep_within_budget(deadline: Instant, interval: Duration) -> bool {
     true
 }
 
+/// A returned run that could not be verified.
+struct Unverified {
+    /// The returned identifier and cut-off.
+    request: DispatchRequest,
+    /// Why verification failed.
+    detail: String,
+}
+
 async fn fallback_to_discovery<'a>(
     api: &'a dyn GitHubApi,
     spec: &DispatchSpec<'_>,
-    request: DispatchRequest,
-    detail: String,
+    unverified: Unverified,
+    deadline: Instant,
 ) -> Result<OwnedRun<'a>, RunError> {
-    match discover_run(api, spec, request.dispatched_at).await {
+    match discover_run(api, spec, unverified.request.dispatched_at, deadline).await {
         Ok(owned) => Ok(owned),
         Err(RunError::NoCorrelatedRun) => Err(RunError::UnverifiedReturned {
-            run_id: request.id,
-            detail,
+            run_id: unverified.request.id,
+            detail: unverified.detail,
         }),
         Err(other) => Err(other),
     }
@@ -264,8 +264,8 @@ async fn discover_run<'a>(
     api: &'a dyn GitHubApi,
     spec: &DispatchSpec<'_>,
     dispatched_at: DateTime<Utc>,
+    deadline: Instant,
 ) -> Result<OwnedRun<'a>, RunError> {
-    let deadline = Instant::now() + spec.budget.queue_timeout;
     let filter = RunFilter {
         workflow: spec.workflow.to_owned(),
         event: "workflow_dispatch".to_owned(),

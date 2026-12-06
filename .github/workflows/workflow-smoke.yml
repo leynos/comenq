@@ -17,7 +17,7 @@ on:
         description: 'Scenario set: all, delayed-comment, or release-dry-run'
         required: false
         type: string
-        default: all
+        default: release-dry-run
       ref:
         description: 'Branch or tag to dispatch from; it must contain this harness'
         required: false
@@ -94,10 +94,15 @@ jobs:
       - name: Validate the operator inputs
         shell: bash
         env:
+          SCENARIOS: ${{ inputs.scenarios }}
           SMOKE_PR_NUMBER: ${{ inputs.smoke_pr_number }}
           EXPECTED_LABEL_PREFIX: ${{ inputs.expected_label_prefix }}
         run: |
           set -euo pipefail
+          if [[ "$SCENARIOS" != "release-dry-run" && -z "$SMOKE_PR_NUMBER" ]]; then
+            echo "::error::a delayed-comment smoke run requires smoke_pr_number."
+            exit 1
+          fi
           if [[ -n "$SMOKE_PR_NUMBER" && ! "$SMOKE_PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::smoke_pr_number must be empty or a positive whole number."
             exit 1

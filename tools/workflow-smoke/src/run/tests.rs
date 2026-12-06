@@ -15,8 +15,16 @@ use serde_json::json;
 
 use crate::github::{DispatchOutcome, MockGitHubApi, RunFilter};
 
-use super::test_support::{budget, now, run};
-use super::{DispatchSpec, RunError, dispatch};
+use super::test_support::{budget, now, run, run_with_id};
+
+fn call(spec: DispatchSpec<'static>) -> DispatchCall<'static> {
+    DispatchCall {
+        spec,
+        inputs: json!({}),
+        dispatched_at: now(),
+    }
+}
+use super::{DispatchCall, DispatchSpec, RunError, dispatch};
 
 #[tokio::test]
 async fn returned_run_details_are_verified_by_title() {
@@ -35,14 +43,13 @@ async fn returned_run_details_are_verified_by_title() {
 
     let owned = dispatch(
         &api,
-        DispatchSpec {
+        call(DispatchSpec {
             workflow: "release-dry-run.yml",
             git_ref: "main",
             token: "smoke-token",
             budget: budget(20, 60),
-        },
-        json!({}),
-        now(),
+        }),
+        std::future::pending(),
     )
     .await
     .expect("the run is correlated");
@@ -62,14 +69,13 @@ async fn a_204_dispatch_filters_runs_from_the_supplied_time() {
 
     let owned = dispatch(
         &api,
-        DispatchSpec {
+        call(DispatchSpec {
             workflow: "release-dry-run.yml",
             git_ref: "main",
             token: "smoke-token",
             budget: budget(20, 60),
-        },
-        json!({}),
-        dispatched_at,
+        }),
+        std::future::pending(),
     )
     .await
     .expect("the supplied cut-off locates the run");
@@ -93,7 +99,7 @@ async fn a_204_dispatch_locates_the_single_matching_run() {
         )
         .returning(|_, _| {
             Ok(vec![
-                run("completed", Some("success"), "unrelated"),
+                run_with_id(8, "completed", Some("success"), "unrelated"),
                 run(
                     "completed",
                     Some("success"),
@@ -104,14 +110,13 @@ async fn a_204_dispatch_locates_the_single_matching_run() {
 
     let owned = dispatch(
         &api,
-        DispatchSpec {
+        call(DispatchSpec {
             workflow: "release-dry-run.yml",
             git_ref: "main",
             token: "smoke-token",
             budget: budget(20, 60),
-        },
-        json!({}),
-        now(),
+        }),
+        std::future::pending(),
     )
     .await
     .expect("the matching run is found");
@@ -129,14 +134,13 @@ async fn a_204_dispatch_without_a_match_is_rejected() {
 
     let error = dispatch(
         &api,
-        DispatchSpec {
+        call(DispatchSpec {
             workflow: "release-dry-run.yml",
             git_ref: "main",
             token: "smoke-token",
             budget: budget(20, 60),
-        },
-        json!({}),
-        now(),
+        }),
+        std::future::pending(),
     )
     .await
     .err()
@@ -162,14 +166,13 @@ async fn a_204_dispatch_waits_for_the_run_to_appear() {
 
     let owned = dispatch(
         &api,
-        DispatchSpec {
+        call(DispatchSpec {
             workflow: "release-dry-run.yml",
             git_ref: "main",
             token: "smoke-token",
             budget: budget(40, 60),
-        },
-        json!({}),
-        now(),
+        }),
+        std::future::pending(),
     )
     .await
     .expect("two agreeing listings own the run");
@@ -185,22 +188,21 @@ async fn a_204_dispatch_with_two_matches_is_rejected() {
         .returning(|_, _, _| Ok(DispatchOutcome::Accepted));
     api.expect_list_runs().returning(|_, _| {
         Ok(vec![
-            run("queued", None, "Release Dry Run [smoke-token]"),
-            run("queued", None, "Release Dry Run [smoke-token]"),
-            run("queued", None, "Release Dry Run [smoke-token]"),
+            run_with_id(7, "queued", None, "Release Dry Run [smoke-token]"),
+            run_with_id(8, "queued", None, "Release Dry Run [smoke-token]"),
+            run_with_id(9, "queued", None, "Release Dry Run [smoke-token]"),
         ])
     });
 
     let error = dispatch(
         &api,
-        DispatchSpec {
+        call(DispatchSpec {
             workflow: "release-dry-run.yml",
             git_ref: "main",
             token: "smoke-token",
             budget: budget(20, 60),
-        },
-        json!({}),
-        now(),
+        }),
+        std::future::pending(),
     )
     .await
     .err()

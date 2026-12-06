@@ -1,6 +1,4 @@
-//! The `octocrab`-backed adapter and its raw request helpers.
-
-use std::time::Duration;
+//! The `octocrab`-backed adapter: endpoint mapping over a transport.
 
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -10,12 +8,16 @@ use octocrab::service::middleware::retry::RetryConfig;
 
 use comenq::RepoSlug;
 
+mod pages;
 mod request;
+mod transport;
 
+use pages::PAGE_SIZE;
 use request::{
-    ArtifactList, CountedPage, DispatchDetails, JobList, Method, PullRequestResponse, RawResponse,
-    RunList, encode, ensure_complete, is_last_page, parse_json,
+    ArtifactList, DispatchDetails, JobList, Method, PullRequestResponse, RunList, encode,
+    parse_json,
 };
+use transport::Transport;
 
 use super::{
     Artifact, DispatchOutcome, GitHubApi, GitHubError, IssueComment, Job, PullRequest, Release,
@@ -24,33 +26,12 @@ use super::{
 
 /// The API version every request asks for.
 const API_VERSION: &str = "2022-11-28";
-/// The maximum number of rate-limit retries.
-const MAX_ATTEMPTS: u32 = 3;
-/// The longest retry the harness will wait before giving up.
-const MAX_RETRY_WAIT: Duration = Duration::from_secs(60);
-/// GitHub's minimum wait for a secondary rate limit with no reset header.
-const SECONDARY_LIMIT_WAIT: Duration = Duration::from_secs(60);
-/// The deadline for one HTTP request, including its response body.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// The page size used for every list request.
-const PAGE_SIZE: usize = 100;
-/// The largest number of pages a run, job, or artefact listing follows.
-const MAX_LIST_PAGES: u32 = 10;
-
-/// The length of a listing collected so far, as GitHub's count type.
-fn len_as_u64<T>(items: &[T]) -> u64 {
-    u64::try_from(items.len()).unwrap_or(u64::MAX)
-}
 
 /// The real adapter over `octocrab`.
 pub(crate) struct OctocrabGitHub {
-    client: Octocrab,
+    transport: Transport,
     owner: String,
     repo: String,
-    request_timeout: Duration,
-    max_retry_wait: Duration,
-    secondary_limit_wait: Duration,
-    clock: fn() -> DateTime<Utc>,
 }
 
 impl OctocrabGitHub {
@@ -75,13 +56,9 @@ impl OctocrabGitHub {
 
     fn with_client(client: Octocrab, repo: &RepoSlug) -> Self {
         Self {
-            client,
+            transport: Transport::new(client),
             owner: repo.owner().to_owned(),
             repo: repo.repo().to_owned(),
-            request_timeout: REQUEST_TIMEOUT,
-            max_retry_wait: MAX_RETRY_WAIT,
-            secondary_limit_wait: SECONDARY_LIMIT_WAIT,
-            clock: Utc::now,
         }
     }
 
@@ -99,150 +76,9 @@ impl OctocrabGitHub {
         builder.add_retry_config(RetryConfig::None);
         let client = builder.build().expect("the mock client builds");
         let mut adapter = Self::with_client(client, repo);
-        adapter.request_timeout = Duration::from_secs(1);
-        adapter.secondary_limit_wait = Duration::ZERO;
+        adapter.transport.request_timeout = std::time::Duration::from_secs(1);
+        adapter.transport.secondary_limit_wait = std::time::Duration::ZERO;
         adapter
-    }
-
-    async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, GitHubError> {
-        let response = self.send(Method::Get, path, None).await?;
-        parse_json(path, &response.body)
-    }
-
-    /// Follow every page of an uncounted array listing.
-    ///
-    /// The last permitted page is probed once more: a listing that exactly
-    /// fills the cap is complete, while a non-empty probe proves more pages
-    /// exist and the listing cannot be trusted.
-    async fn paged_array<T>(&self, base: &str) -> Result<Vec<T>, GitHubError>
-    where
-        T: serde::de::DeserializeOwned,
-    {
-        let mut items = Vec::new();
-        for page in 1..=MAX_LIST_PAGES {
-            let path = format!("{base}&page={page}");
-            let mut batch: Vec<T> = self.get_json(&path).await?;
-            let count = batch.len();
-            items.append(&mut batch);
-            if count < PAGE_SIZE {
-                return Ok(items);
-            }
-        }
-        let probe = format!("{base}&page={}", MAX_LIST_PAGES + 1);
-        let extra: Vec<T> = self.get_json(&probe).await?;
-        if extra.is_empty() {
-            Ok(items)
-        } else {
-            Err(GitHubError::TooManyPages {
-                path: base.to_owned(),
-                pages: MAX_LIST_PAGES,
-            })
-        }
-    }
-
-    /// Follow every page of a counted listing and refuse an incomplete result.
-    async fn paged<T>(&self, base: &str) -> Result<Vec<T::Item>, GitHubError>
-    where
-        T: CountedPage + serde::de::DeserializeOwned,
-    {
-        let mut items = Vec::new();
-        for page in 1..=MAX_LIST_PAGES {
-            let path = format!("{base}&page={page}");
-            let response: T = self.get_json(&path).await?;
-            let total = response.total_ref();
-            let page_len = response.into_items();
-            let count = page_len.len();
-            items.extend(page_len);
-            let collected = len_as_u64(&items);
-            if is_last_page(collected, total, count) {
-                ensure_complete(base, collected, total)?;
-                return Ok(items);
-            }
-        }
-        Err(GitHubError::TooManyPages {
-            path: base.to_owned(),
-            pages: MAX_LIST_PAGES,
-        })
-    }
-
-    async fn send(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<&serde_json::Value>,
-    ) -> Result<RawResponse, GitHubError> {
-        let mut attempt = 0u32;
-        loop {
-            let response = self.exchange(method, path, body).await?;
-            if let Some(wait) = self.retry_wait(&response) {
-                if wait > self.max_retry_wait {
-                    return Err(GitHubError::RetryAfterTooLong {
-                        wait_seconds: wait.as_secs(),
-                    });
-                }
-                if attempt + 1 >= MAX_ATTEMPTS {
-                    return Err(GitHubError::RateLimited {
-                        attempts: MAX_ATTEMPTS,
-                    });
-                }
-                tokio::time::sleep(wait).await;
-                attempt += 1;
-                continue;
-            }
-            if !(200..300).contains(&response.status) {
-                return Err(GitHubError::Http {
-                    method: method.name(),
-                    path: path.to_owned(),
-                    status: response.status,
-                    body: response.body,
-                });
-            }
-            return Ok(response);
-        }
-    }
-
-    /// Perform one request and read its body, each under the request deadline.
-    async fn exchange(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<&serde_json::Value>,
-    ) -> Result<RawResponse, GitHubError> {
-        let deadline = tokio::time::Instant::now() + self.request_timeout;
-        let response = tokio::time::timeout_at(deadline, async {
-            match method {
-                Method::Get => self.client._get(path.to_owned()).await,
-                Method::Post => self.client._post(path.to_owned(), body).await,
-                Method::Delete => {
-                    self.client
-                        ._delete(path.to_owned(), None::<&serde_json::Value>)
-                        .await
-                }
-            }
-        })
-        .await
-        .map_err(|_| GitHubError::Timeout {
-            path: path.to_owned(),
-        })?
-        .map_err(|error| GitHubError::Transport(error.to_string()))?;
-        let headers = response.headers().clone();
-        let status = response.status().as_u16();
-        let body_text = tokio::time::timeout_at(deadline, self.client.body_to_string(response))
-            .await
-            .map_err(|_| GitHubError::Timeout {
-                path: path.to_owned(),
-            })?
-            .map_err(|error| GitHubError::Transport(error.to_string()))?;
-        Ok(RawResponse {
-            status,
-            headers,
-            body: body_text,
-        })
-    }
-
-    /// Return the wait a rate-limited response asks for, if it is one.
-    fn retry_wait(&self, response: &RawResponse) -> Option<Duration> {
-        request::rate_limit_wait(response, (self.clock)(), self.secondary_limit_wait)
     }
 }
 
@@ -265,7 +101,10 @@ impl GitHubApi for OctocrabGitHub {
             "inputs": inputs,
             "return_run_details": true,
         });
-        let response = self.send(Method::Post, &path, Some(&body)).await?;
+        let response = self
+            .transport
+            .send(Method::Post, &path, Some(&body))
+            .await?;
         if response.status == 204 || response.body.trim().is_empty() {
             return Ok(DispatchOutcome::Accepted);
         }
@@ -278,7 +117,7 @@ impl GitHubApi for OctocrabGitHub {
 
     async fn get_run(&self, run_id: u64) -> Result<WorkflowRun, GitHubError> {
         let path = format!("/repos/{}/{}/actions/runs/{run_id}", self.owner, self.repo);
-        self.get_json(&path).await
+        self.transport.get_json(&path).await
     }
 
     async fn list_runs(
@@ -299,7 +138,7 @@ impl GitHubApi for OctocrabGitHub {
             encode(&filter.branch),
             encode(&created)
         );
-        self.paged::<RunList>(&base).await
+        self.transport.paged::<RunList>(&base).await
     }
 
     async fn list_jobs(&self, run_id: u64) -> Result<Vec<Job>, GitHubError> {
@@ -307,7 +146,7 @@ impl GitHubApi for OctocrabGitHub {
             "/repos/{}/{}/actions/runs/{run_id}/jobs?per_page={PAGE_SIZE}",
             self.owner, self.repo
         );
-        self.paged::<JobList>(&base).await
+        self.transport.paged::<JobList>(&base).await
     }
 
     async fn list_artifacts(&self, run_id: u64) -> Result<Vec<Artifact>, GitHubError> {
@@ -315,7 +154,7 @@ impl GitHubApi for OctocrabGitHub {
             "/repos/{}/{}/actions/runs/{run_id}/artifacts?per_page={PAGE_SIZE}",
             self.owner, self.repo
         );
-        self.paged::<ArtifactList>(&base).await
+        self.transport.paged::<ArtifactList>(&base).await
     }
 
     async fn list_releases(&self) -> Result<Vec<Release>, GitHubError> {
@@ -323,7 +162,7 @@ impl GitHubApi for OctocrabGitHub {
             "/repos/{}/{}/releases?per_page={PAGE_SIZE}",
             self.owner, self.repo
         );
-        self.paged_array(&base).await
+        self.transport.paged_array(&base).await
     }
 
     async fn cancel_run(&self, run_id: u64) -> Result<(), GitHubError> {
@@ -331,13 +170,13 @@ impl GitHubApi for OctocrabGitHub {
             "/repos/{}/{}/actions/runs/{run_id}/cancel",
             self.owner, self.repo
         );
-        self.send(Method::Post, &path, None).await?;
+        self.transport.send(Method::Post, &path, None).await?;
         Ok(())
     }
 
     async fn get_pull_request(&self, number: u64) -> Result<PullRequest, GitHubError> {
         let path = format!("/repos/{}/{}/pulls/{number}", self.owner, self.repo);
-        let response: PullRequestResponse = self.get_json(&path).await?;
+        let response: PullRequestResponse = self.transport.get_json(&path).await?;
         Ok(PullRequest {
             number: response.number,
             state: response.state,
@@ -361,7 +200,7 @@ impl GitHubApi for OctocrabGitHub {
             self.repo,
             encode(&since)
         );
-        self.paged_array(&base).await
+        self.transport.paged_array(&base).await
     }
 
     async fn delete_issue_comment(&self, comment_id: u64) -> Result<(), GitHubError> {
@@ -369,7 +208,7 @@ impl GitHubApi for OctocrabGitHub {
             "/repos/{}/{}/issues/comments/{comment_id}",
             self.owner, self.repo
         );
-        self.send(Method::Delete, &path, None).await?;
+        self.transport.send(Method::Delete, &path, None).await?;
         Ok(())
     }
 }

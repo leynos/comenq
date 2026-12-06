@@ -31,6 +31,9 @@ pub(crate) enum RunError {
         /// Why verification failed.
         detail: String,
     },
+    /// An observation stalled past the deadline that applied to it.
+    #[error("the run observation stalled past its deadline")]
+    ObservationTimeout,
     /// The operator interrupted the harness before a run was owned.
     #[error(
         "the operator interrupted the harness before a run was owned; a          workflow dispatch may still have been accepted"

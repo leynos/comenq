@@ -10,7 +10,10 @@ use std::{env, path::PathBuf, time::Duration};
 
 use clap::{Parser, ValueEnum};
 use comenq::RepoSlug;
-use thiserror::Error;
+
+mod error;
+
+pub(crate) use error::ConfigError;
 
 /// The largest delay the delayed-comment workflow accepts.
 pub(crate) const MAX_DELAY_MINUTES: u32 = 340;
@@ -47,7 +50,7 @@ impl ScenarioSelection {
 )]
 struct Cli {
     /// The repository to dispatch against, in `owner/name` form.
-    #[arg(long, value_name = "OWNER/NAME", env = "COMENQ_SMOKE_REPO")]
+    #[arg(long, value_name = "OWNER/NAME")]
     repo: Option<String>,
 
     /// The scenario set to run.
@@ -64,7 +67,7 @@ struct Cli {
     git_ref: String,
 
     /// The pull request the delayed-comment scenario uses.
-    #[arg(long, env = "COMENQ_SMOKE_PR_NUMBER")]
+    #[arg(long)]
     pr_number: Option<u64>,
 
     /// The wait the delayed-comment scenario requests, in minutes.
@@ -82,7 +85,7 @@ struct Cli {
     comment_mode: bool,
 
     /// Require every runner label to carry this prefix.
-    #[arg(long, env = "COMENQ_SMOKE_EXPECTED_LABEL_PREFIX")]
+    #[arg(long)]
     expected_label_prefix: Option<String>,
 
     /// How long a run may stay queued before the harness reports a runner fault.
@@ -148,7 +151,8 @@ impl Config {
     /// repository or token is missing, or a value is outside its accepted
     /// range.
     pub(crate) fn load() -> Result<Self, ConfigError> {
-        let cli = Cli::parse();
+        let mut cli = Cli::parse();
+        resolve_environment(&mut cli)?;
         let live = env::var("COMENQ_SMOKE_LIVE").ok().as_deref() == Some("1");
         let token = env::var("GH_TOKEN")
             .ok()
@@ -261,6 +265,11 @@ impl Config {
 /// The wait plus a fixed setup margin must fit in the run timeout; otherwise
 /// the harness would report a run timeout for a configuration it accepted.
 fn validate_delay_budget(cli: &Cli) -> Result<(), ConfigError> {
+    if cli.run_timeout_minutes < SETUP_MARGIN_MINUTES {
+        return Err(ConfigError::RunBudgetTooShort {
+            run_timeout_minutes: cli.run_timeout_minutes,
+        });
+    }
     let max_delay = maximum_delay_minutes(cli.run_timeout_minutes);
     if cli.delay_minutes > max_delay {
         return Err(ConfigError::DelayExceedsRunTimeout {
@@ -270,6 +279,47 @@ fn validate_delay_budget(cli: &Cli) -> Result<(), ConfigError> {
         });
     }
     Ok(())
+}
+
+/// Fill unset options from their environment variables.
+///
+/// An empty variable means "not supplied", so an optional input left blank by
+/// the workflow does not become an invalid number or an empty label prefix.
+fn resolve_environment(cli: &mut Cli) -> Result<(), ConfigError> {
+    if cli.repo.is_none() {
+        cli.repo = non_empty_env("COMENQ_SMOKE_REPO");
+    }
+    if cli.pr_number.is_none() {
+        cli.pr_number = optional_number(
+            "COMENQ_SMOKE_PR_NUMBER",
+            non_empty_env("COMENQ_SMOKE_PR_NUMBER"),
+        )?;
+    }
+    if cli.expected_label_prefix.is_none() {
+        cli.expected_label_prefix = non_empty_env("COMENQ_SMOKE_EXPECTED_LABEL_PREFIX");
+    }
+    Ok(())
+}
+
+fn non_empty_env(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// Parse an optional numeric environment value, treating empty as absent.
+pub(crate) fn optional_number(
+    variable: &str,
+    value: Option<String>,
+) -> Result<Option<u64>, ConfigError> {
+    value
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| {
+            raw.parse::<u64>()
+                .map_err(|_| ConfigError::InvalidEnvironmentNumber {
+                    variable: variable.to_owned(),
+                    value: raw,
+                })
+        })
+        .transpose()
 }
 
 /// Interpret `GITHUB_STEP_SUMMARY` without touching the process environment.
@@ -316,78 +366,6 @@ fn validate_scenario_budget(
         });
     }
     Ok(())
-}
-
-/// A configuration error that prevents every scenario from running.
-#[derive(Debug, Error)]
-pub(crate) enum ConfigError {
-    /// The live-run opt-in was not set.
-    #[error("live dispatch is refused; set COMENQ_SMOKE_LIVE=1 to opt in")]
-    NotOptedIn,
-    /// No repository was named.
-    #[error("the repository must be named explicitly with --repo owner/name")]
-    MissingRepo,
-    /// The repository slug did not parse.
-    #[error("invalid repository: {0}")]
-    InvalidRepo(#[from] comenq::RepoSlugParseError),
-    /// No GitHub token was available.
-    #[error(
-        "set GH_TOKEN or GITHUB_TOKEN to a token with Actions read and write, \
-         Contents read, and Pull requests read (write for comment mode)"
-    )]
-    MissingToken,
-    /// The requested delay is above the workflow's cap.
-    #[error("delay {requested} minutes exceeds the workflow maximum of {max}")]
-    DelayTooLong {
-        /// The requested delay.
-        requested: u32,
-        /// The largest accepted delay.
-        max: u32,
-    },
-    /// The requested delay cannot finish inside the whole-run budget.
-    #[error(
-        "delay {requested} minutes cannot finish inside the {run_timeout_minutes}-minute \
-         run budget; the maximum for this budget is {max} minutes, because ten \
-         minutes are reserved for setup"
-    )]
-    DelayExceedsRunTimeout {
-        /// The requested delay.
-        requested: u32,
-        /// The largest delay this budget can accept.
-        max: u32,
-        /// The configured whole-run budget.
-        run_timeout_minutes: u64,
-    },
-    /// The poll interval is zero.
-    #[error("the poll interval must be at least one second")]
-    ZeroPollInterval,
-    /// A timeout is zero.
-    #[error("the queue and run timeouts must each be at least one minute")]
-    ZeroTimeout,
-    /// The selected scenarios cannot fit inside the host job timeout.
-    #[error(
-        "the selected scenario budgets total {total_minutes} minutes, above the \
-         {max_minutes}-minute host job timeout; lower --queue-timeout-minutes or \
-         --run-timeout-minutes"
-    )]
-    BudgetTooLong {
-        /// The calculated worst-case total.
-        total_minutes: u64,
-        /// The host job timeout.
-        max_minutes: u64,
-    },
-    /// The workflow directory is absent.
-    #[error("the workflow directory {0} does not exist")]
-    WorkflowDirMissing(PathBuf),
-    /// The delayed-comment scenario has no pull request.
-    #[error("the delayed-comment scenario requires --pr-number")]
-    MissingPrNumber,
-    /// The pull request number is zero.
-    #[error("the pull request number must be positive")]
-    ZeroPrNumber,
-    /// Comment mode was requested without the delayed-comment scenario.
-    #[error("comment mode requires the delayed-comment scenario")]
-    CommentModeNotSelected,
 }
 
 #[cfg(test)]

@@ -221,3 +221,79 @@ fn a_missing_correlated_run_reports_an_unknown_outcome() {
     assert_eq!(outcome.report.status, "dispatch outcome unknown");
     assert!(!outcome.interrupted);
 }
+
+fn cleanup_check<'a>(api: &'a MockGitHubApi) -> super::CommentCheck<'a> {
+    super::CommentCheck {
+        api,
+        pr_number: 167,
+        token: TOKEN,
+        dispatched_at: start(),
+        dry_run: false,
+        settle: std::time::Duration::ZERO,
+    }
+}
+
+#[tokio::test]
+async fn cleanup_rechecks_an_empty_listing() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let mut api = MockGitHubApi::new();
+    api.expect_list_issue_comments().returning(move |_, _| {
+        if counter.fetch_add(1, Ordering::SeqCst) == 1 {
+            Ok(vec![token_comment(5, TOKEN)])
+        } else {
+            Ok(Vec::new())
+        }
+    });
+    api.expect_delete_issue_comment()
+        .with(eq(5))
+        .times(1)
+        .returning(|_| Ok(()));
+    let check = cleanup_check(&api);
+    let mut report = empty_report();
+
+    super::verify::cleanup_token_comment(&check, &mut report)
+        .await
+        .expect("a late comment is removed");
+
+    assert_eq!(report.cleanup, vec!["deleted comment 5".to_owned()]);
+}
+
+#[tokio::test]
+async fn cleanup_reports_comments_it_cannot_safely_delete() {
+    let mut api = MockGitHubApi::new();
+    api.expect_list_issue_comments()
+        .returning(|_, _| Ok(vec![token_comment(5, TOKEN), token_comment(6, TOKEN)]));
+    api.expect_delete_issue_comment().times(0);
+    let check = cleanup_check(&api);
+    let mut report = empty_report();
+
+    let error = super::verify::cleanup_token_comment(&check, &mut report)
+        .await
+        .expect_err("ambiguous comments are left in place");
+
+    assert!(error.contains("found 2"), "{error}");
+}
+
+#[tokio::test]
+async fn cleanup_reports_a_comment_from_another_author() {
+    let mut api = MockGitHubApi::new();
+    api.expect_list_issue_comments().returning(|_, _| {
+        Ok(vec![crate::github::IssueComment {
+            id: 5,
+            user: crate::github::CommentUser {
+                login: "someone".to_owned(),
+            },
+            body: format!("workflow-smoke validation token: {TOKEN}"),
+        }])
+    });
+    api.expect_delete_issue_comment().times(0);
+    let check = cleanup_check(&api);
+    let mut report = empty_report();
+
+    let error = super::verify::cleanup_token_comment(&check, &mut report)
+        .await
+        .expect_err("another author's comment is left in place");
+
+    assert!(error.contains("posted by someone"), "{error}");
+}

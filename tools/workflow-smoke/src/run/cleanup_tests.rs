@@ -54,7 +54,8 @@ async fn cancellation_waits_are_bounded() {
 async fn poll_owned(api: &MockGitHubApi) -> (PollOutcome, Option<Cleanup>) {
     let mut owned = OwnedRun::new(api, 7, None, budget(20, 60));
     let shutdown = async { std::future::pending::<std::io::Result<()>>().await };
-    let outcome = owned.poll_with(shutdown).await.expect("polling succeeds");
+    let outcome = owned.poll(shutdown).await.expect("polling succeeds");
+    owned.cancel_unless_completed(&outcome).await;
     (outcome, owned.cleanup().cloned())
 }
 
@@ -118,12 +119,13 @@ async fn interruption_survives_a_failed_final_observation() {
     let mut owned = OwnedRun::new(&api, 7, None, budget(20, 60));
 
     let outcome = owned
-        .poll_with(async {
+        .poll(async {
             tokio::time::sleep(Duration::from_millis(1)).await;
             Ok(())
         })
         .await
         .expect("an interruption is not an API error");
+    owned.cancel_unless_completed(&outcome).await;
 
     assert!(matches!(outcome, PollOutcome::Interrupted(_)));
     assert!(owned.is_interrupted());
@@ -172,4 +174,52 @@ async fn a_cancellation_error_is_retained_with_the_timeout() {
         Some(Cleanup::Failed(detail)) => assert!(detail.contains("cancel request failed")),
         other => panic!("unexpected cleanup: {other:?}"),
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_only_poll_does_not_cancel() {
+    let mut api = MockGitHubApi::new();
+    api.expect_get_run()
+        .returning(|_| Ok(run("completed", Some("success"), "unrelated")));
+    api.expect_list_jobs().returning(|_| Ok(Vec::new()));
+    api.expect_cancel_run().times(0);
+    let mut owned = OwnedRun::new(&api, 7, None, budget(20, 60));
+
+    let outcome = owned
+        .poll(std::future::pending::<std::io::Result<()>>())
+        .await
+        .expect("polling succeeds");
+
+    assert!(matches!(outcome, PollOutcome::Completed(_)));
+    assert!(owned.cleanup().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_non_completed_poll_cancels_exactly_once() {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let mut api = MockGitHubApi::new();
+    let flag = Arc::clone(&cancelled);
+    api.expect_cancel_run().times(1).returning(move |_| {
+        flag.store(true, Ordering::SeqCst);
+        Ok(())
+    });
+    let flag = Arc::clone(&cancelled);
+    api.expect_get_run().returning(move |_| {
+        if flag.load(Ordering::SeqCst) {
+            Ok(run("completed", Some("cancelled"), "unrelated"))
+        } else {
+            Ok(run("queued", None, "Release Dry Run [smoke-token]"))
+        }
+    });
+    api.expect_list_jobs().returning(|_| Ok(vec![queued_job()]));
+    let mut owned = OwnedRun::new(&api, 7, None, budget(20, 60));
+
+    let outcome = owned
+        .poll(std::future::pending::<std::io::Result<()>>())
+        .await
+        .expect("polling succeeds");
+    owned.cancel_unless_completed(&outcome).await;
+    owned.cancel_unless_completed(&outcome).await;
+
+    assert_eq!(owned.cleanup(), Some(&Cleanup::Cancelled));
 }

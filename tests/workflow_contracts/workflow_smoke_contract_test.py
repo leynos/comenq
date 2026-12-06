@@ -82,7 +82,7 @@ def test_the_dispatch_inputs_are_optional() -> None:
     }
     for name, body in inputs.items():
         assert body.get("required") is False, name
-    assert inputs["scenarios"]["default"] == "all"
+    assert inputs["scenarios"]["default"] == "release-dry-run"
     assert inputs["comment_mode"]["type"] == "boolean"
     assert inputs["comment_mode"]["default"] is False
 
@@ -143,6 +143,7 @@ def test_optional_inputs_are_validated_before_the_harness_starts() -> None:
     run = _run_text()
     assert "smoke_pr_number must be empty or a positive whole number" in run
     assert "expected_label_prefix may contain only" in run
+    assert "a delayed-comment smoke run requires smoke_pr_number" in run
 
 
 def test_the_harness_runs_through_the_make_target() -> None:

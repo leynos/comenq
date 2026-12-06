@@ -33,7 +33,18 @@ pub(crate) fn wait_within_tolerance(observed: Duration, delay_minutes: u32) -> b
 }
 
 /// Refuse runner evidence when the run's revision is not the local checkout.
-pub(crate) fn bind_revision(observation: &Observation, local: Option<&str>) -> Result<(), String> {
+pub(crate) fn bind_revision(
+    observation: &Observation,
+    local: Option<&str>,
+    workflows_clean: bool,
+) -> Result<(), String> {
+    if !workflows_clean {
+        return Err(
+            "the checkout has uncommitted workflow changes, so runner evidence would describe \
+             YAML GitHub did not run"
+                .to_owned(),
+        );
+    }
     let Some(local) = local else {
         return Err(
             "the local checkout revision is unknown, so runner evidence cannot be bound to it"

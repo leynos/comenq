@@ -204,7 +204,39 @@ def test_the_smoke_operator_input_validation(
     tmp_path: pathlib.Path,
 ) -> None:
     """Accept safe PR numbers and label prefixes and refuse everything else."""
-    variables = {"SMOKE_PR_NUMBER": "", "EXPECTED_LABEL_PREFIX": ""}
+    variables = {
+        "SCENARIOS": "release-dry-run",
+        "SMOKE_PR_NUMBER": "",
+        "EXPECTED_LABEL_PREFIX": "",
+    }
     variables[variable] = value
 
     _assert_smoke_validation(variables, accepted=accepted, tmp_path=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("scenarios", "pr_number", "accepted"),
+    [
+        ("release-dry-run", "", True),
+        ("all", "", False),
+        ("delayed-comment", "", False),
+        ("all", "1", True),
+        ("delayed-comment", "1", True),
+    ],
+)
+def test_a_delayed_selection_requires_a_pull_request(
+    scenarios: str,
+    pr_number: str,
+    accepted: bool,
+    tmp_path: pathlib.Path,
+) -> None:
+    """Require a PR number for every selection that includes delayed-comment."""
+    _assert_smoke_validation(
+        {
+            "SCENARIOS": scenarios,
+            "SMOKE_PR_NUMBER": pr_number,
+            "EXPECTED_LABEL_PREFIX": "",
+        },
+        accepted=accepted,
+        tmp_path=tmp_path,
+    )

@@ -12,10 +12,14 @@ proptest! {
     #[test]
     fn a_wait_is_accepted_exactly_inside_the_tolerance(
         delay_minutes in 0u32..=340,
-        observed_seconds in 0u64..=(340 * 60 + 120),
+        offset_seconds in -40i64..=40,
     ) {
-        let observed = Duration::from_secs(observed_seconds);
         let requested = Duration::from_secs(u64::from(delay_minutes) * 60);
+        let observed_seconds = i64::try_from(requested.as_secs())
+            .expect("a fixture duration fits i64")
+            .saturating_add(offset_seconds);
+        let observed =
+            Duration::from_secs(u64::try_from(observed_seconds.max(0)).expect("non-negative"));
         let lower = requested.saturating_sub(WAIT_TOLERANCE);
         let upper = requested.saturating_add(WAIT_TOLERANCE);
         prop_assert_eq!(
@@ -23,4 +27,13 @@ proptest! {
             (lower..=upper).contains(&observed)
         );
     }
+}
+
+#[test]
+fn the_tolerance_endpoints_are_inclusive() {
+    assert!(wait_within_tolerance(Duration::from_secs(30), 1));
+    assert!(wait_within_tolerance(Duration::from_secs(90), 1));
+    assert!(!wait_within_tolerance(Duration::from_secs(29), 1));
+    assert!(!wait_within_tolerance(Duration::from_secs(91), 1));
+    assert!(wait_within_tolerance(Duration::ZERO, 0));
 }

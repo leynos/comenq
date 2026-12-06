@@ -120,25 +120,39 @@ pub(super) async fn delete_verified_comment(
 /// Remove an unambiguous token-bearing comment left after a cancellation or a
 /// failed verification.
 ///
-/// A missing comment, several matching comments, or a comment posted by
-/// another account is left in place: the failure that brought us here already
-/// reports the condition.
+/// An empty first listing is re-read after the settle interval, because a
+/// terminal run's comment can become visible late. Several matching comments
+/// or a comment from another account are left in place and reported, since
+/// ownership is uncertain.
 ///
 /// # Errors
 ///
-/// Returns a description of a failed deletion or a comment that survived it.
+/// Returns a description of a failed deletion, a comment that survived it, or
+/// comments that could not be safely deleted.
 pub(super) async fn cleanup_token_comment(
     check: &CommentCheck<'_>,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
-    let comments = list_token_comments(check).await?;
-    if let [comment] = comments.as_slice()
-        && comment.user.login == COMMENT_AUTHOR
-    {
-        delete_comment(check, comment.id, report).await?;
-        return ensure_no_token_comment(check).await;
+    let mut comments = list_token_comments(check).await?;
+    if comments.is_empty() {
+        tokio::time::sleep(check.settle).await;
+        comments = list_token_comments(check).await?;
     }
-    Ok(())
+    match comments.as_slice() {
+        [] => Ok(()),
+        [comment] if comment.user.login == COMMENT_AUTHOR => {
+            delete_comment(check, comment.id, report).await?;
+            ensure_no_token_comment(check).await
+        }
+        [comment] => Err(format!(
+            "the token-bearing comment was posted by {}, not {COMMENT_AUTHOR}; it was left in place",
+            comment.user.login
+        )),
+        many => Err(format!(
+            "found {} token-bearing comments; none was deleted",
+            many.len()
+        )),
+    }
 }
 
 fn validate_run(
@@ -221,7 +235,11 @@ fn verify_runners(
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
-    support::bind_revision(observation, harness.deps.local_revision.as_deref())?;
+    support::bind_revision(
+        observation,
+        harness.deps.local_revision.as_deref(),
+        harness.deps.workflows_clean,
+    )?;
     let config = harness.config;
     let declared = DeclaredWorkflow::load(
         harness.deps.workflows,

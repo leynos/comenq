@@ -33,6 +33,11 @@ stored layout. Await subscription, history paging, and their file cursors
 remain adapter concerns because they coordinate readers rather than express
 queue policy.
 
+The workspace also contains `tools/workflow-smoke`, a non-publishable binary
+used only by maintainers to rehearse the repository's GitHub Actions paths. It
+is not part of the client or daemon design; its ports and adapters are
+described under [Harness structure](#harness-structure).
+
 `comenq-domain` tests carry `proptest` properties beside the example-based
 cases: projected waits are monotone and respect each entry's floor,
 `entry_order` is a total order agreeing with `(order, enqueued_at, id)`,
@@ -472,6 +477,10 @@ remains usable when the network is unavailable.
 
 ## CodeScene coverage and the CV-005 contract
 
+`.codescene/code-health-rules.json` sets the Code Duplication weight to `0.0`
+for `**/tests.rs` and `**/*_tests.rs`, because repeated fixture setup in unit
+tests is intentional and is not the production duplication the rule targets.
+
 Main owns coverage publication (estate rule CV-005). A pull request measures
 coverage for its own ratchet check only, in the `build-test` job of `ci.yml`
 (`with-ratchet: 'true'`, `publish-artefact: 'false'`); it never contacts
@@ -528,23 +537,26 @@ checkout for a CI-hosted run.
 Every option has an environment fallback. The repository must still be named
 explicitly, either with `--repo` or with `COMENQ_SMOKE_REPO`, so an unrelated
 variable cannot silently select one. `COMENQ_SMOKE_LIVE` and the token
-variables have no flags.
+variables have no flags. The binary defaults to `all`; the hosted
+`workflow-smoke.yml` defaults to `release-dry-run`, so a default manual
+dispatch needs no pull request. Selecting `all` or `delayed-comment` requires a
+PR number, and the workflow refuses the run before dispatch if one is missing.
 
-| Flag                      | Environment                          | Default             | Purpose                                                   |
-| ------------------------- | ------------------------------------ | ------------------- | --------------------------------------------------------- |
-| `--repo OWNER/NAME`       | `COMENQ_SMOKE_REPO`                  | none, required      | Repository to dispatch against                            |
-| `--scenario`              | `COMENQ_SMOKE_SCENARIO`              | `all`               | `all`, `delayed-comment`, or `release-dry-run`            |
-| `--ref`                   | `COMENQ_SMOKE_REF`                   | `main`              | Branch or tag to dispatch from                            |
-| `--pr-number`             | `COMENQ_SMOKE_PR_NUMBER`             | none                | Pull request for the delayed-comment scenario             |
-| `--delay-minutes`         | `COMENQ_SMOKE_DELAY_MINUTES`         | `1`                 | Requested wait; see the delay limit below                 |
-| `--comment-mode`          | `COMENQ_SMOKE_COMMENT_MODE`          | `false`             | Post and delete a real comment; takes an explicit boolean |
-| `--expected-label-prefix` | `COMENQ_SMOKE_EXPECTED_LABEL_PREFIX` | none                | Require at least one assigned label to carry this prefix  |
-| `--queue-timeout-minutes` | `COMENQ_SMOKE_QUEUE_TIMEOUT_MINUTES` | `15`                | How long a job may stay queued without a runner           |
-| `--run-timeout-minutes`   | `COMENQ_SMOKE_RUN_TIMEOUT_MINUTES`   | `60`                | Whole-run budget                                          |
-| `--poll-interval-seconds` | `COMENQ_SMOKE_POLL_INTERVAL_SECONDS` | `10`                | Poll cadence                                              |
-| `--workflow-dir`          | `COMENQ_SMOKE_WORKFLOW_DIR`          | `.github/workflows` | Checkout directory the runner checks read                 |
-| none                      | `COMENQ_SMOKE_LIVE`                  | none                | Must be `1`; the harness refuses to run otherwise         |
-| none                      | `GH_TOKEN`, then `GITHUB_TOKEN`      | none, required      | Token used for every GitHub API call                      |
+| Flag                      | Environment                          | Default             | Purpose                                                     |
+| ------------------------- | ------------------------------------ | ------------------- | ----------------------------------------------------------- |
+| `--repo OWNER/NAME`       | `COMENQ_SMOKE_REPO`                  | none, required      | Repository to dispatch against                              |
+| `--scenario`              | `COMENQ_SMOKE_SCENARIO`              | `all`               | `all`, `delayed-comment`, or `release-dry-run`              |
+| `--ref`                   | `COMENQ_SMOKE_REF`                   | `main`              | Branch or tag to dispatch from                              |
+| `--pr-number`             | `COMENQ_SMOKE_PR_NUMBER`             | none                | Pull request for the delayed-comment scenario               |
+| `--delay-minutes`         | `COMENQ_SMOKE_DELAY_MINUTES`         | `1`                 | Requested wait; see the delay limit below                   |
+| `--comment-mode`          | `COMENQ_SMOKE_COMMENT_MODE`          | `false`             | Post and delete a real comment; takes an explicit boolean   |
+| `--expected-label-prefix` | `COMENQ_SMOKE_EXPECTED_LABEL_PREFIX` | none                | Require at least one assigned label to carry this prefix    |
+| `--queue-timeout-minutes` | `COMENQ_SMOKE_QUEUE_TIMEOUT_MINUTES` | `15`                | How long a job may stay queued without a runner             |
+| `--run-timeout-minutes`   | `COMENQ_SMOKE_RUN_TIMEOUT_MINUTES`   | `60`                | Whole-run budget                                            |
+| `--poll-interval-seconds` | `COMENQ_SMOKE_POLL_INTERVAL_SECONDS` | `10`                | Poll cadence                                                |
+| `--workflow-dir`          | `COMENQ_SMOKE_WORKFLOW_DIR`          | `.github/workflows` | Checkout directory the runner checks read (must match HEAD) |
+| none                      | `COMENQ_SMOKE_LIVE`                  | none                | Must be `1`; the harness refuses to run otherwise           |
+| none                      | `GH_TOKEN`, then `GITHUB_TOKEN`      | none, required      | Token used for every GitHub API call                        |
 
 ### Workflow inputs
 
@@ -572,7 +584,10 @@ a much larger run budget than the default. The hosted job's 180-minute timeout
 bounds that budget further. Comment mode (`--comment-mode true`) is explicit:
 it requires an open pull request labelled `workflow-smoke`, posts one
 token-bearing comment as `github-actions[bot]`, deletes only that comment by
-identifier, and fails if it survives.
+identifier, and fails if it survives. If a comment-mode dispatch cannot be
+verified and discovery finds no owned run, the report says the outcome is
+unknown and names the token; because the harness cannot prove it owns a run,
+the operator must remove any late token-bearing comment manually.
 
 The release dry-run scenario dispatches `release-dry-run.yml`. It requires a
 successful run and metadata job, the four distinctly named matrix builds, a
@@ -594,6 +609,31 @@ also needs the pinned `determine-release-modes` action to accept
 does, and Dependabot owns future pin bumps. Hosted Release Dry Run run
 [#469](https://github.com/leynos/comenq/actions/runs/47621003646) passed on a
 `pull_request` event at the assessed head.
+
+### Harness structure
+
+`tools/workflow-smoke` is a binary crate with a small hexagonal boundary:
+
+- `GitHubApi` (`src/github.rs`) is the port for every GitHub call.
+  `OctocrabGitHub` (`src/github/client.rs`) maps endpoints; its
+  `client/transport.rs` owns the HTTP client, request deadlines, and retry
+  policy, and `client/pages.rs` owns pagination.
+- `WorkflowSource` (`src/runners.rs`) supplies workflow YAML, with
+  `FsWorkflowSource` as the production adapter. `RevisionSource`
+  (`src/scenarios/revision.rs`) supplies the local `HEAD` and the tracked
+  workflow cleanliness check, with `GitRevision` as the production adapter.
+- `ScenarioDeps` (`src/scenarios/mod.rs`) carries the API, workflow source,
+  correlation token, dispatch time, local revision, settle interval, shutdown
+  source, and workflow-cleanliness flag. Scenarios receive these values; they
+  never construct an adapter or read the environment themselves.
+- Runner evidence is accepted only when the run's `head_sha` equals the local
+  `HEAD` and `git status --porcelain -- .github/workflows` is empty. An
+  uncommitted `runs-on` edit therefore fails the check instead of being
+  verified against YAML GitHub never ran.
+- Tests inject substitutes through the same traits: `MockGitHubApi` from
+  mockall, `wiremock` for the real adapter, and fixed `RevisionSource`,
+  `WorkflowSource`, shutdown, and clock values. Extend the `GitHubApi` port and
+  its mocks rather than calling Octocrab from a scenario.
 
 ### Token permissions
 

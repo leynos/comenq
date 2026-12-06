@@ -20,9 +20,12 @@ mod correlation;
 mod error;
 mod poll;
 
-pub(crate) use correlation::{DispatchSpec, dispatch};
+pub(crate) use correlation::{DispatchCall, DispatchSpec, dispatch};
 pub(crate) use error::RunError;
 use poll::{cancel_run, observe, poll_loop};
+
+/// How long the final observation may take after an interruption.
+const SHUTDOWN_OBSERVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The polling budget for one run.
 #[derive(Debug, Clone, Copy)]
@@ -173,19 +176,23 @@ impl<'a> OwnedRun<'a> {
     }
 
     /// Follow the run until it finishes, a budget expires, or the operator
-    /// interrupts the harness. Any outcome but completion cancels the run.
+    /// interrupts the harness. The caller decides whether to cancel.
     ///
     /// # Errors
     ///
     /// Returns a [`RunError`] when a GitHub API call fails.
-    pub(crate) async fn poll(&mut self) -> Result<PollOutcome, RunError> {
-        // Tests drive the budgets with a paused clock, so a signal future that
-        // never completes keeps the runtime free to advance time.
-        #[cfg(test)]
-        let shutdown = std::future::pending::<std::io::Result<()>>();
-        #[cfg(not(test))]
-        let shutdown = tokio::signal::ctrl_c();
+    pub(crate) async fn poll<F>(&mut self, shutdown: F) -> Result<PollOutcome, RunError>
+    where
+        F: Future<Output = std::io::Result<()>>,
+    {
         self.poll_with(shutdown).await
+    }
+
+    /// Cancel the owned run unless the poll completed successfully.
+    pub(crate) async fn cancel_unless_completed(&mut self, outcome: &PollOutcome) {
+        if !matches!(outcome, PollOutcome::Completed(_)) {
+            self.cancel().await;
+        }
     }
 
     async fn poll_with<F>(&mut self, shutdown: F) -> Result<PollOutcome, RunError>
@@ -198,21 +205,25 @@ impl<'a> OwnedRun<'a> {
         let outcome = tokio::select! {
             result = poll_loop(api, run_id, budget) => result?,
             _ = shutdown => {
-                let observation = match observe(api, run_id).await {
-                    Ok(observation) => observation,
-                    Err(error) => {
-                        self.interruption_note = Some(error.to_string());
-                        Observation::unknown(run_id)
-                    }
-                };
+                let observation =
+                    match tokio::time::timeout(SHUTDOWN_OBSERVE_TIMEOUT, observe(api, run_id)).await
+                    {
+                        Ok(Ok(observation)) => observation,
+                        Ok(Err(error)) => {
+                            self.interruption_note = Some(error.to_string());
+                            Observation::unknown(run_id)
+                        }
+                        Err(_) => {
+                            self.interruption_note =
+                                Some("the final observation timed out".to_owned());
+                            Observation::unknown(run_id)
+                        }
+                    };
                 PollOutcome::Interrupted(observation)
             }
         };
         if matches!(outcome, PollOutcome::Interrupted(_)) {
             self.interrupted = true;
-        }
-        if !matches!(outcome, PollOutcome::Completed(_)) {
-            self.cancel().await;
         }
         Ok(outcome)
     }

@@ -97,13 +97,18 @@ async fn dispatch_and_poll<'a>(
         token: deps.token,
         budget: poll_budget(config),
     };
-    let mut owned = match run::dispatch(deps.api, spec, inputs, deps.dispatched_at).await {
+    let call = run::DispatchCall {
+        spec,
+        inputs,
+        dispatched_at: deps.dispatched_at,
+    };
+    let mut owned = match run::dispatch(deps.api, call, deps.shutdown.shutdown()).await {
         Ok(owned) => owned,
         Err(error) => {
             return Err(Box::new(support::dispatch_failure(&context, &error)));
         }
     };
-    let outcome = match owned.poll().await {
+    let outcome = match owned.poll(deps.shutdown.shutdown()).await {
         Ok(outcome) => outcome,
         Err(error) => {
             owned.cancel().await;
@@ -113,6 +118,7 @@ async fn dispatch_and_poll<'a>(
             return Err(Box::new(combine_failure(failure, side_effects)));
         }
     };
+    owned.cancel_unless_completed(&outcome).await;
     Ok((owned, outcome))
 }
 
@@ -288,7 +294,11 @@ fn verify_runners(
     observation: &Observation,
     report: &mut ScenarioReport,
 ) -> Result<(), String> {
-    support::bind_revision(observation, deps.local_revision.as_deref())?;
+    support::bind_revision(
+        observation,
+        deps.local_revision.as_deref(),
+        deps.workflows_clean,
+    )?;
     let declared = DeclaredWorkflow::load(
         deps.workflows,
         &support::repo_root(config),

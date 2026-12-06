@@ -23,7 +23,7 @@ fn fixed_now() -> chrono::DateTime<Utc> {
 async fn the_retry_wait_uses_the_injected_clock() {
     let server = MockServer::start().await;
     let mut client = super::tests::adapter(&server);
-    client.clock = fixed_now;
+    client.transport.clock = fixed_now;
     let mut headers = HeaderMap::new();
     headers.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
     let reset = (fixed_now().timestamp() + 90).to_string();
@@ -37,5 +37,8 @@ async fn the_retry_wait_uses_the_injected_clock() {
         body: String::new(),
     };
 
-    assert_eq!(client.retry_wait(&response), Some(Duration::from_secs(90)));
+    assert_eq!(
+        client.transport.retry_wait(&response),
+        Some(Duration::from_secs(90))
+    );
 }

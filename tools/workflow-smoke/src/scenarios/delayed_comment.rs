@@ -108,13 +108,16 @@ async fn dispatch_and_poll<'a>(
         budget: poll_budget(harness.config),
     };
     let context = context_for(check);
-    let mut owned = match run::dispatch(check.api, spec, inputs, harness.deps.dispatched_at).await {
-        Ok(owned) => owned,
-        Err(error) => {
-            return Err(Box::new(support::dispatch_failure(&context, &error)));
-        }
+    let call = run::DispatchCall {
+        spec,
+        inputs,
+        dispatched_at: harness.deps.dispatched_at,
     };
-    let outcome = match owned.poll().await {
+    let mut owned = match run::dispatch(check.api, call, harness.deps.shutdown.shutdown()).await {
+        Ok(owned) => owned,
+        Err(error) => return Err(dispatch_failure(&context, check, &error)),
+    };
+    let outcome = match owned.poll(harness.deps.shutdown.shutdown()).await {
         Ok(outcome) => outcome,
         Err(error) => {
             owned.cancel().await;
@@ -125,7 +128,25 @@ async fn dispatch_and_poll<'a>(
             return Err(Box::new(failure));
         }
     };
+    owned.cancel_unless_completed(&outcome).await;
     Ok((owned, outcome))
+}
+
+/// Build the failure for a dispatch that produced no owned run.
+fn dispatch_failure(
+    context: &support::ScenarioContext<'_>,
+    check: &CommentCheck<'_>,
+    error: &crate::run::RunError,
+) -> Box<ScenarioOutcome> {
+    let mut failure = support::dispatch_failure(context, error);
+    if !check.dry_run {
+        failure.report.notes.push(format!(
+            "comment mode: if a run was accepted, it may still post a comment carrying {}; \
+             delete it manually",
+            check.token
+        ));
+    }
+    Box::new(failure)
 }
 
 /// Turn a finished poll into a verified pass or a typed failure.

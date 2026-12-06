@@ -16,8 +16,17 @@ pub(super) fn now() -> DateTime<Utc> {
 }
 
 pub(super) fn run(status: &str, conclusion: Option<&str>, title: &str) -> WorkflowRun {
+    run_with_id(7, status, conclusion, title)
+}
+
+pub(super) fn run_with_id(
+    id: u64,
+    status: &str,
+    conclusion: Option<&str>,
+    title: &str,
+) -> WorkflowRun {
     WorkflowRun {
-        id: 7,
+        id,
         status: Some(status.to_owned()),
         conclusion: conclusion.map(str::to_owned),
         display_title: Some(title.to_owned()),

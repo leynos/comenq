@@ -10,6 +10,9 @@ use std::path::Path;
 pub(crate) trait RevisionSource {
     /// Read the checkout's HEAD commit, when it can be read.
     fn local_revision(&self, root: &Path) -> Option<String>;
+
+    /// Report whether the tracked workflow files match HEAD.
+    fn workflows_are_clean(&self, root: &Path) -> bool;
 }
 
 /// The git-backed revision source used by the live harness.
@@ -29,6 +32,15 @@ impl RevisionSource for GitRevision {
         let revision = String::from_utf8(output.stdout).ok()?;
         let revision = revision.trim();
         (!revision.is_empty()).then(|| revision.to_owned())
+    }
+
+    fn workflows_are_clean(&self, root: &Path) -> bool {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["status", "--porcelain", "--", ".github/workflows"])
+            .output();
+        output.is_ok_and(|output| output.status.success() && output.stdout.is_empty())
     }
 }
 

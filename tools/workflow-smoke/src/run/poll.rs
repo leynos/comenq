@@ -27,46 +27,109 @@ pub(super) async fn poll_loop(
     let mut waits = QueueWaits::new(budget.queue_timeout);
     let mut run_queued: Option<Instant> = None;
     let start = Instant::now();
-    let deadline = start + budget.run_timeout;
+    let run_deadline = start + budget.run_timeout;
     loop {
-        // A slow API call must not silently extend the whole-run budget.
-        let observation = match tokio::time::timeout_at(deadline, observe(api, run_id)).await {
-            Ok(result) => result?,
-            Err(_) => return Ok(PollOutcome::RunTimeout(Observation::unknown(run_id))),
+        let (active, queue_active) =
+            active_deadline(run_deadline, run_queued, &waits, budget.queue_timeout);
+        let observation = match observe_until(api, run_id, active).await? {
+            Observed::Value(observation) => observation,
+            Observed::TimedOut if queue_active => {
+                return Ok(PollOutcome::QueueTimeout(Observation::unknown(run_id)));
+            }
+            Observed::TimedOut => return Err(RunError::ObservationTimeout),
         };
         if observation.run.status.as_deref() == Some("completed") {
             return Ok(PollOutcome::Completed(observation));
         }
         let now = Instant::now();
-        // A queued run can be observed before its jobs are listed, so the run
-        // itself starts the queue timer until a job acquires a runner.
-        run_queued = match observation.run.status.as_deref() {
-            Some("queued") => Some(run_queued.unwrap_or(now)),
-            _ => None,
-        };
+        run_queued = next_run_queue(&observation, run_queued, now);
         waits.observe(&observation.jobs, now);
-        if run_queued
-            .is_some_and(|since| now.saturating_duration_since(since) >= budget.queue_timeout)
-            || waits.exhausted(now)
-        {
+        if queue_expired(run_queued, &waits, now, budget.queue_timeout) {
             return Ok(PollOutcome::QueueTimeout(observation));
         }
         let elapsed = now.saturating_duration_since(start);
         if elapsed >= budget.run_timeout {
             return Ok(PollOutcome::RunTimeout(observation));
         }
-        let run_queue_remaining = run_queued.map_or(budget.run_timeout, |since| {
-            budget
-                .queue_timeout
-                .saturating_sub(now.saturating_duration_since(since))
-        });
-        let sleep = budget
-            .interval
-            .min(budget.run_timeout.saturating_sub(elapsed))
-            .min(waits.remaining(now, budget.run_timeout.saturating_sub(elapsed)))
-            .min(run_queue_remaining);
+        let sleep = next_sleep(
+            SleepInputs {
+                waits: &waits,
+                run_queued,
+                now,
+                elapsed,
+            },
+            budget,
+        );
         tokio::time::sleep(sleep).await;
     }
+}
+
+/// The result of one bounded observation.
+enum Observed {
+    /// The observation completed.
+    Value(Observation),
+    /// The observation did not finish before its deadline.
+    TimedOut,
+}
+
+async fn observe_until(
+    api: &dyn GitHubApi,
+    run_id: u64,
+    deadline: Instant,
+) -> Result<Observed, RunError> {
+    match tokio::time::timeout_at(deadline, observe(api, run_id)).await {
+        Ok(result) => result.map(Observed::Value),
+        Err(_) => Ok(Observed::TimedOut),
+    }
+}
+
+/// Update the fallback queue timer from the latest observation.
+fn next_run_queue(
+    observation: &Observation,
+    previous: Option<Instant>,
+    now: Instant,
+) -> Option<Instant> {
+    let has_runner = observation.jobs.iter().any(has_runner);
+    match observation.run.status.as_deref() {
+        Some("queued") if !has_runner => Some(previous.unwrap_or(now)),
+        _ => None,
+    }
+}
+
+fn queue_expired(
+    run_queued: Option<Instant>,
+    waits: &QueueWaits,
+    now: Instant,
+    queue_timeout: Duration,
+) -> bool {
+    run_queued.is_some_and(|since| now.saturating_duration_since(since) >= queue_timeout)
+        || waits.exhausted(now)
+}
+
+/// The timing state used to choose the next poll sleep.
+struct SleepInputs<'a> {
+    /// Per-job wait tracking.
+    waits: &'a QueueWaits,
+    /// The fallback run-level queue timer.
+    run_queued: Option<Instant>,
+    /// The current time.
+    now: Instant,
+    /// Time elapsed since polling began.
+    elapsed: Duration,
+}
+
+fn next_sleep(inputs: SleepInputs<'_>, budget: PollBudget) -> Duration {
+    let run_remaining = budget.run_timeout.saturating_sub(inputs.elapsed);
+    let run_queue_remaining = inputs.run_queued.map_or(budget.run_timeout, |since| {
+        budget
+            .queue_timeout
+            .saturating_sub(inputs.now.saturating_duration_since(since))
+    });
+    budget
+        .interval
+        .min(run_remaining)
+        .min(inputs.waits.remaining(inputs.now, run_remaining))
+        .min(run_queue_remaining)
 }
 
 /// Per-job runner-wait tracking, so one continuously queued job can time out
@@ -106,6 +169,11 @@ impl QueueWaits {
             .any(|since| now.saturating_duration_since(*since) >= self.timeout)
     }
 
+    /// The earliest time a tracked job's queue budget expires.
+    fn next_expiry(&self) -> Option<Instant> {
+        self.since.values().map(|since| *since + self.timeout).min()
+    }
+
     /// The shortest remaining wait across the tracked jobs.
     pub(super) fn remaining(&self, now: Instant, fallback: Duration) -> Duration {
         self.since
@@ -119,6 +187,31 @@ impl QueueWaits {
     }
 }
 
+/// The earliest queue deadline, or the run deadline when no queue timer runs.
+fn active_deadline(
+    run_deadline: Instant,
+    run_queued: Option<Instant>,
+    waits: &QueueWaits,
+    queue_timeout: Duration,
+) -> (Instant, bool) {
+    let queue_deadline = run_queued
+        .map(|since| since + queue_timeout)
+        .into_iter()
+        .chain(waits.next_expiry())
+        .min();
+    match queue_deadline {
+        Some(queue) if queue <= run_deadline => (queue, true),
+        _ => (run_deadline, false),
+    }
+}
+
+fn has_runner(job: &Job) -> bool {
+    job.runner_name
+        .as_deref()
+        .is_some_and(|name| !name.is_empty())
+        || matches!(job.status.as_deref(), Some("in_progress" | "completed"))
+}
+
 fn is_finished(job: &Job) -> bool {
     job.status.as_deref() == Some("completed") || job.conclusion.is_some()
 }
@@ -129,11 +222,12 @@ pub(super) async fn cancel_run(api: &dyn GitHubApi, run_id: u64, interval: Durat
     }
     let deadline = Instant::now() + CANCEL_TIMEOUT;
     for _ in 0..CANCEL_POLL_ATTEMPTS {
-        let run = match api.get_run(run_id).await {
-            Ok(run) => run,
-            Err(error) => {
+        let run = match tokio::time::timeout_at(deadline, api.get_run(run_id)).await {
+            Ok(Ok(run)) => run,
+            Ok(Err(error)) => {
                 return Cleanup::Failed(format!("poll after cancellation failed: {error}"));
             }
+            Err(_) => break,
         };
         if run.status.as_deref() == Some("completed") {
             return completed_cleanup(&run);

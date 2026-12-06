@@ -65,6 +65,8 @@ pub(super) fn deps<'a>(api: &'a dyn GitHubApi) -> ScenarioDeps<'a> {
             .expect("valid timestamp"),
         local_revision: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
         settle: Duration::ZERO,
+        shutdown: &crate::scenarios::NoShutdown,
+        workflows_clean: true,
     }
 }
 

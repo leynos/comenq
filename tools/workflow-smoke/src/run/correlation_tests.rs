@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::github::{DispatchOutcome, GitHubError, MockGitHubApi};
 
-use super::test_support::{budget, now, run};
+use super::test_support::{budget, now, run, run_with_id};
 use super::{DispatchSpec, RunError, dispatch};
 
 fn spec() -> DispatchSpec<'static> {
@@ -26,8 +26,16 @@ fn spec() -> DispatchSpec<'static> {
     }
 }
 
+fn call() -> super::DispatchCall<'static> {
+    super::DispatchCall {
+        spec: spec(),
+        inputs: json!({}),
+        dispatched_at: now(),
+    }
+}
+
 async fn dispatch_once(api: &MockGitHubApi) -> Result<super::OwnedRun<'_>, RunError> {
-    dispatch(api, spec(), json!({}), now()).await
+    dispatch(api, call(), std::future::pending()).await
 }
 
 #[tokio::test(start_paused = true)]
@@ -221,9 +229,9 @@ async fn two_matches_report_every_candidate_and_cancel_none() {
     api.expect_cancel_run().times(0);
     api.expect_list_runs().returning(|_, _| {
         Ok(vec![
-            run("queued", None, "Release Dry Run [smoke-token]"),
-            run("queued", None, "Release Dry Run [smoke-token]"),
-            run("queued", None, "Release Dry Run [smoke-token]"),
+            run_with_id(7, "queued", None, "Release Dry Run [smoke-token]"),
+            run_with_id(8, "queued", None, "Release Dry Run [smoke-token]"),
+            run_with_id(9, "queued", None, "Release Dry Run [smoke-token]"),
         ])
     });
 
@@ -248,12 +256,7 @@ async fn an_interrupted_dispatch_reports_nothing_owned() {
         .returning(|_, _, _| Ok(DispatchOutcome::Accepted));
     api.expect_list_runs().times(0);
 
-    let call = super::correlation::DispatchCall {
-        spec: spec(),
-        inputs: json!({}),
-        dispatched_at: now(),
-    };
-    let result = super::correlation::dispatch_with(&api, call, async { Ok(()) }).await;
+    let result = dispatch(&api, call(), async { Ok(()) }).await;
 
     let error = result.err().expect("the interruption wins");
     assert!(matches!(error, RunError::Interrupted), "{error:?}");
