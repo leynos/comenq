@@ -328,9 +328,10 @@ async fn foreground_run_skips_without_a_manager_queue_path() -> Result<(), Box<d
     let fixture = Fixture::new().await?;
     let output =
         run_operational_example_with_env(example, &fixture, &[("STUB_QUEUE_PATH", "")]).await?;
-    assert!(
-        output.status.success(),
-        "the example should skip the daemon without a queue path"
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "the example should report the skip as a failure"
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(

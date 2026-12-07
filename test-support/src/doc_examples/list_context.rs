@@ -13,6 +13,8 @@
 use super::fence::{Fence, MAX_BLOCK_INDENT, container_fence};
 
 mod markers;
+#[cfg(test)]
+mod properties;
 
 use self::markers::{ListMarker, consume_whitespace, list_markers};
 

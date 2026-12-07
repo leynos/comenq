@@ -315,12 +315,15 @@ directory, and parses the TOML and INI snippets. When adding an example, give
 it a unique identifier and add it to the executable or operational
 classification in that test, so an unclassified example fails the suite.
 `test-support/src/doc_examples/properties.rs` property-tests marker round
-trips, closing-run lengths, duplicate identifiers, and unmarked fences. Run
-those checks with `cargo nextest run -p test-support --lib`. The TOML snippets
-are deserialized into `comenqd::config::Config`, which checks value types but
-accepts unknown fields. A separate `CONFIG_KEYS` check rejects a documented key
-absent from the daemon's list before deserialization. That test-only dependency
-is why `crates/comenq` depends on `comenqd` with its `test-support` feature.
+trips, closing-run lengths, duplicate identifiers, and unmarked fences.
+`test-support/src/doc_examples/list_context/properties.rs` property-tests the
+list-marker column arithmetic, the ordered-marker digit cap, and the list
+context transitions. Run those checks with
+`cargo nextest run -p test-support --lib`. The TOML snippets are deserialized
+into `comenqd::config::Config`, which checks value types but accepts unknown
+fields. A separate `CONFIG_KEYS` check rejects a documented key absent from the
+daemon's list before deserialization. That test-only dependency is why
+`crates/comenq` depends on `comenqd` with its `test-support` feature.
 
 Pull requests run the suite once. In `ci.yml`'s `build-test` job the coverage
 step selects every workspace target and every feature (`all-targets` and
