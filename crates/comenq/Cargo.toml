@@ -24,6 +24,7 @@ tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 comenqd = { path = "../comenqd", features = ["test-support"] }
+proptest = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 rstest = { workspace = true }
 tempfile = { workspace = true }

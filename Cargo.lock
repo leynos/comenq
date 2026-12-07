@@ -413,6 +413,7 @@ dependencies = [
  "comenq-transport",
  "comenqd",
  "mockable",
+ "proptest",
  "rstest",
  "serde",
  "serde_json",

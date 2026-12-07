@@ -77,8 +77,24 @@ proptest! {
         let mut context = ListContext::default();
         for line in &lines {
             context.update(line);
-            let _ = context.rejects_fence(line);
-            let _ = context.allows_container_fence(line);
+
+            // Open items stay ordered outermost to innermost.
+            prop_assert!(context.items.windows(2).all(|pair| pair[0] < pair[1]));
+
+            // A fence at the innermost item's content column is rejected
+            // exactly while that item is open.
+            let innermost = context.items.last().copied();
+            let fence = innermost.map(|column| format!("{}```", " ".repeat(column)));
+            prop_assert_eq!(
+                fence.is_some_and(|line| context.rejects_fence(&line)),
+                innermost.is_some(),
+            );
+
+            // An ordered marker other than 1 may open only outside a paragraph.
+            prop_assert_eq!(
+                context.allows_container_fence("2. item"),
+                !context.paragraph_open,
+            );
         }
     }
 

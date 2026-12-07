@@ -357,9 +357,9 @@ if [ -n "$queue_path" ]; then
     --github-token-file ~/.config/comenqd/token
 else
   echo "comenqd.service does not set COMENQD_QUEUE_PATH" >&2
-  # A non-zero status lets a calling script detect the skip; an interactive
-  # shell stays open because the command does not exit it.
-  false
+  # `! true` yields the non-zero status that a calling script needs, and
+  # `set -e` ignores a command whose status is inverted with `!`.
+  ! true
 fi
 ```
 

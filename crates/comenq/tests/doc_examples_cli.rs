@@ -8,6 +8,7 @@
 //! `doc_examples_support` provides the fixture daemon and child environment.
 
 mod doc_examples_operational;
+mod doc_examples_properties;
 mod doc_examples_requests;
 mod doc_examples_support;
 
