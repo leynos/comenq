@@ -101,7 +101,7 @@ smoke-workflows: ## Run live GitHub Actions smoke tests (requires COMENQ_SMOKE_L
 	$(CARGO) run -p workflow-smoke -- $(SMOKE_ARGS)
 
 target/%/$(APP): ## Build binary in debug or release mode
-	$(if $(findstring release,$(@)),RUSTFLAGS="$${RUSTFLAGS-}",RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(STANDARD_RUSTFLAGS)") $(CARGO) build $(BUILD_JOBS) $(if $(findstring release,$(@)),--release) --bin $(APP)
+	$(if $(findstring release,$(@)),RUSTFLAGS="$${RUSTFLAGS-}",RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }$(STANDARD_RUSTFLAGS)") $(CARGO) build $(BUILD_JOBS) $(if $(findstring release,$(@)),--release) --package $(APP) --bin $(APP)
 
 # Whitaker runs under the toolchain its installer manages, so it takes none of
 # the development standard: its literal `RUSTFLAGS` displaces the `rustflags`
