@@ -53,13 +53,13 @@ jobs:
           fetch-depth: 0
       - name: Determine release modes
         id: release_modes
-        uses: leynos/shared-actions/.github/actions/determine-release-modes@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/determine-release-modes@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           dry-run: ${{ inputs.dry-run }}
           publish: ${{ inputs.publish }}
       - name: Read package version
         id: ensure_version
-        uses: leynos/shared-actions/.github/actions/ensure-cargo-version@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/ensure-cargo-version@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           check-tag: ${{ fromJSON(steps.release_modes.outputs.should-publish) }}
 
@@ -93,13 +93,13 @@ jobs:
       - name: Clean dist directory
         run: rm -rf dist
       - name: Build ${{ matrix.bin }}
-        uses: leynos/shared-actions/.github/actions/rust-build-release@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/rust-build-release@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           target: ${{ matrix.target }}
           bin-name: ${{ matrix.bin }}
           manifest-path: crates/${{ matrix.bin }}/Cargo.toml
       - name: Package ${{ matrix.bin }}
-        uses: leynos/shared-actions/.github/actions/linux-packages@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/linux-packages@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           bin-name: ${{ matrix.bin }}
           package-name: ${{ matrix.bin }}
@@ -155,7 +155,7 @@ jobs:
           path: dist
       - id: upload_comenq
         name: Upload comenq artefacts
-        uses: leynos/shared-actions/.github/actions/upload-release-assets@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/upload-release-assets@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           release-tag: ${{ github.ref_name }}
           bin-name: comenq
@@ -165,7 +165,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - id: upload_comenqd
         name: Upload comenqd artefacts
-        uses: leynos/shared-actions/.github/actions/upload-release-assets@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/upload-release-assets@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           release-tag: ${{ github.ref_name }}
           bin-name: comenqd
