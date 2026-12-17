@@ -1,7 +1,7 @@
 //! Client argument parsing, protocol requests, and safe human-readable output.
 //!
 //! [`Args`] and [`Command`] describe the `put`, `list`, `bump`, `bust`, `del`,
-//! `hist`, and `await` operations. [`run`] sends tagged requests to the daemon and
+//! `hist`, `await`, and `isdone` operations. [`run`] sends tagged requests to the daemon and
 //! returns [`ClientError`] for transport, timeout, protocol, or daemon
 //! failures. History requests may follow several paged replies.
 
@@ -16,7 +16,7 @@ pub mod client;
 mod os_env;
 mod output;
 
-pub use client::{ClientError, run, run_with_env};
+pub use client::{ClientError, CommandOutcome, execute, run, run_with_env};
 pub use output::{format_age, format_eta, one_line_summary, render_remaining, report_interval};
 
 /// A GitHub repository slug in `owner/repo` format.
@@ -174,6 +174,16 @@ pub enum Command {
         #[arg(value_parser = parse_await_id)]
         id: String,
     },
+    /// Report once, without waiting, whether a request has left the queue.
+    ///
+    /// Exit status 0 means it is no longer queued (posted, removed or
+    /// unknown), 1 means it is still queued and 2 means the answer could not
+    /// be determined. Intended for polling and automation predicates.
+    Isdone {
+        /// Eight hexadecimal characters printed by `put` and `list`.
+        #[arg(value_parser = parse_await_id)]
+        id: String,
+    },
     /// Show past posting attempts, oldest first.
     Hist {
         /// Show only the most recent LIMIT records.
@@ -193,6 +203,26 @@ fn parse_await_id(id: &str) -> Result<String, String> {
 }
 
 impl Command {
+    /// Process exit status when the command fails.
+    ///
+    /// `isdone` reserves 1 for "still queued", so its errors exit with 2;
+    /// every other command exits with 1.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use comenq::Command;
+    /// assert_eq!(Command::List.error_exit_code(), 1);
+    /// assert_eq!(Command::Isdone { id: "1a2b3c4d".into() }.error_exit_code(), 2);
+    /// ```
+    #[must_use]
+    pub const fn error_exit_code(&self) -> u8 {
+        match self {
+            Self::Isdone { .. } => 2,
+            _ => 1,
+        }
+    }
+
     /// The protocol request this command performs.
     #[must_use]
     pub fn to_request(&self) -> comenq_lib::protocol::Request {
@@ -213,7 +243,7 @@ impl Command {
                 immediate: *now,
             },
             Self::List => Request::List,
-            Self::Await { id } => Request::Await { id: id.clone() },
+            Self::Await { id } | Self::Isdone { id } => Request::Await { id: id.clone() },
             Self::Bump { id } => Request::Bump { id: id.clone() },
             Self::Bust { id } => Request::Bust { id: id.clone() },
             Self::Del { id } => Request::Del { id: id.clone() },

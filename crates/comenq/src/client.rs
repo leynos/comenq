@@ -12,60 +12,26 @@ use mockable::{DefaultEnv, Env};
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::UnixStream,
-};
-use tracing::{debug, warn};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::os_env::{DefaultOsEnv, EnvOsString, OsEnv};
 use crate::output::{render_entry, render_history as render_history_line, render_put};
 use crate::{Args, Command};
 
 mod await_stream;
+mod connect;
 mod error;
+mod isdone;
 #[doc(hidden)]
 pub use await_stream::await_with_writers;
+use connect::connect_first;
 pub use error::ClientError;
+pub use isdone::CommandOutcome;
+#[doc(hidden)]
+pub use isdone::isdone_with_writer;
 
 /// Maximum time to wait for a complete daemon reply.
 const CLIENT_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Connect to the first candidate socket that accepts a connection.
-///
-/// A daemon that exits without unlinking its socket leaves a stale file
-/// behind; connecting to it fails (typically `ECONNREFUSED`), and the next
-/// candidate is tried, so a stale user socket never shadows a healthy
-/// system daemon. The last connection error is returned when every
-/// candidate fails.
-#[tracing::instrument(skip(candidates), fields(candidate_count = candidates.len()))]
-async fn connect_first(candidates: &[PathBuf]) -> Result<UnixStream, ClientError> {
-    let mut last_error: Option<std::io::Error> = None;
-    for (index, candidate) in candidates.iter().enumerate() {
-        let attempt = index + 1;
-        debug!(attempt, socket = %candidate.display(), "probing socket candidate");
-        match UnixStream::connect(candidate).await {
-            Ok(stream) => {
-                debug!(attempt, socket = %candidate.display(), "socket candidate selected");
-                return Ok(stream);
-            }
-            Err(error) => {
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-                ) {
-                    debug!(attempt, socket = %candidate.display(), error_kind = ?error.kind(), error = %error, "socket candidate unavailable");
-                } else {
-                    warn!(attempt, socket = %candidate.display(), error_kind = ?error.kind(), error = %error, "socket candidate failed");
-                }
-                last_error = Some(error);
-            }
-        }
-    }
-    Err(ClientError::Connect(last_error.unwrap_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, "no socket candidates to try")
-    })))
-}
 
 /// Send `request` to the first reachable candidate and parse its bounded reply.
 async fn transact(candidates: &[PathBuf], request: &Request) -> Result<Response, ClientError> {
@@ -123,7 +89,33 @@ async fn transact_with_timeout(
 /// # Ok(())
 /// # }
 /// ```
+///
+/// For `isdone`, a request that is still queued also returns `Ok(())`; call
+/// [`execute`] to tell that apart from a finished one.
 pub async fn run(args: Args) -> Result<(), ClientError> {
+    execute(args).await.map(drop)
+}
+
+/// Execute the parsed command and report whether it finished or is still queued.
+///
+/// The binary maps the outcome to its exit status: see
+/// [`CommandOutcome::exit_code`] and [`Command::error_exit_code`].
+///
+/// # Examples
+///
+/// ```no_run
+/// # use comenq::{Args, Command, execute};
+/// # use std::path::PathBuf;
+/// # async fn try_run() -> Result<(), comenq::ClientError> {
+/// let args = Args {
+///     socket: Some(PathBuf::from("/tmp/comenq.sock")),
+///     command: Command::Isdone { id: "1a2b3c4d".into() },
+/// };
+/// let outcome = execute(args).await?;
+/// std::process::exit(outcome.exit_code().into());
+/// # }
+/// ```
+pub async fn execute(args: Args) -> Result<CommandOutcome, ClientError> {
     run_with_os_env(args, &DefaultEnv, &DefaultOsEnv).await
 }
 
@@ -148,32 +140,44 @@ pub async fn run(args: Args) -> Result<(), ClientError> {
 /// # }
 /// ```
 pub async fn run_with_env(args: Args, env: &dyn Env) -> Result<(), ClientError> {
-    run_with_os_env(args, env, &EnvOsString::new(env)).await
+    run_with_os_env(args, env, &EnvOsString::new(env))
+        .await
+        .map(drop)
 }
 
 /// Execute a parsed command using both the injected Unicode and OS-string
 /// environment providers.
-async fn run_with_os_env(args: Args, env: &dyn Env, os_env: &dyn OsEnv) -> Result<(), ClientError> {
+async fn run_with_os_env(
+    args: Args,
+    env: &dyn Env,
+    os_env: &dyn OsEnv,
+) -> Result<CommandOutcome, ClientError> {
     let candidates = args.socket_candidates_with_os_env(env, os_env);
+    if let Command::Isdone { id } = &args.command {
+        return isdone_with_writer(&candidates, id, &mut std::io::stdout()).await;
+    }
     if let Command::Await { id } = &args.command {
-        return await_with_writers(
+        await_with_writers(
             &candidates,
             id,
             &mut std::io::stdout(),
             &mut std::io::stderr(),
         )
-        .await;
+        .await?;
+        return Ok(CommandOutcome::Finished);
     }
     if let Command::Hist { limit } = &args.command {
-        return run_history_pages(&candidates, *limit, |history, now| {
+        run_history_pages(&candidates, *limit, |history, now| {
             let stdout = std::io::stdout();
             render_history_reply(history, now, &mut stdout.lock())
         })
-        .await;
+        .await?;
+        return Ok(CommandOutcome::Finished);
     }
     let response = transact(&candidates, &args.command.to_request()).await?;
     let stdout = std::io::stdout();
-    render_reply(&args.command, response, unix_now(), &mut stdout.lock())
+    render_reply(&args.command, response, unix_now(), &mut stdout.lock())?;
+    Ok(CommandOutcome::Finished)
 }
 
 /// Execute the parsed command and render its result through `writer`.
@@ -183,6 +187,9 @@ async fn run_with_os_env(args: Args, env: &dyn Env, os_env: &dyn OsEnv) -> Resul
 #[cfg(test)]
 async fn run_with_writer<W: Write>(args: Args, writer: &mut W) -> Result<(), ClientError> {
     let candidates = args.socket_candidates();
+    if let Command::Isdone { id } = &args.command {
+        return isdone_with_writer(&candidates, id, writer).await.map(drop);
+    }
     if let Command::Await { id } = &args.command {
         return await_with_writers(&candidates, id, writer, &mut std::io::sink()).await;
     }

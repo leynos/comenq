@@ -598,6 +598,51 @@ queue; a later `await` on the same ID can still return the URL.
 daemon, queue, or connection error, and status 2 when the command line is
 invalid.
 
+## Check whether a request has finished
+
+`isdone` answers once, without waiting, whether a queued comment request has
+finished, so a script or an automation predicate can poll it. "Finished" means
+the request is no longer queued. The caller decides whether that counts as
+success, so the command reports how the request ended. Like `await`, it takes
+the eight-character hexadecimal ID shown by `put` or `list`.
+
+<!-- tested-example: isdone -->
+```bash
+comenq isdone 1a2b3c4d
+```
+
+`isdone` sends the same request as `await`, reads the daemon's first reply and
+disconnects. It never changes the queue and is safe to run as often as needed.
+It uses the five-second client reply deadline.
+
+| Exit status | stdout                                      | Meaning                               |
+| ----------- | ------------------------------------------- | ------------------------------------- |
+| `0`         | `posted <comment URL>`                      | The comment was posted.               |
+| `0`         | `posted`                                    | Posted; legacy history has no URL.    |
+| `0`         | `not queued: removed or unknown identifier` | Removed, or the ID never existed.     |
+| `1`         | `queued (<ETA> remaining)`                  | Still queued; the ETA is approximate. |
+| `2`         | none; the message is on stderr              | The answer could not be determined.   |
+
+_Table 3: `isdone` exit statuses._
+
+Because a queued request stays queued through failed posting attempts, the only
+ways it leaves the queue are a successful post and deletion with `del`. The
+daemon cannot tell a deleted request from one that never existed, so both print
+`not queued`. Check `comenq hist` when the distinction matters.
+
+Status 2 means "could not tell" and is reserved for these cases: a connection
+failure or timeout, a daemon that predates `await` or closes the connection
+without replying, a daemon at its concurrent await limit, a daemon that is
+shutting down, and any other daemon error. Invalid command-line arguments, such
+as a malformed identifier, also exit with status 2 through the argument parser.
+This lets a predicate separate "not yet" (status 1) from "try again or
+investigate" (status 2):
+
+<!-- tested-example: isdone-poll -->
+```bash
+until comenq isdone 1a2b3c4d; [ $? -ne 1 ]; do sleep 30; done
+```
+
 ## Inspect posting history
 
 The daemon records every posting attempt, successful or failed, in its
@@ -687,13 +732,17 @@ queued entry.
 
 ### Interpret exit status
 
+For `isdone`, status 0 means the request is no longer queued, status 1 means it
+is still queued, and status 2 means the answer could not be determined,
+including every error; see the `isdone` table above.
+
 | Exit status | Meaning                                                       |
 | ----------- | ------------------------------------------------------------- |
 | `0`         | The operation succeeded; for `await`, the post was confirmed. |
 | `1`         | An operation, daemon, queue, or connection error occurred.    |
 | `2`         | The command line was invalid.                                 |
 
-_Table 3: Client exit statuses._
+_Table 4: Client exit statuses._
 
 ## Inspect local metrics
 

@@ -2,7 +2,7 @@
 //! Parses user input and forwards it to the daemon.
 
 use clap::Parser;
-use comenq::{Args, run};
+use comenq::{Args, execute};
 use std::process;
 use tracing_subscriber::EnvFilter;
 
@@ -18,18 +18,25 @@ fn main() {
             process::exit(1);
         }
     };
-    if let Err(e) = runtime.block_on(run_cli()) {
-        eprintln!("{e}");
-        process::exit(1);
-    }
+    process::exit(runtime.block_on(run_cli()).into());
 }
 
-/// Initialise logging, parse the arguments and run the client.
-async fn run_cli() -> Result<(), comenq::ClientError> {
+/// Initialise logging, parse the arguments, run the client and pick the exit status.
+///
+/// Successful commands exit 0. `isdone` exits 1 while the request is still
+/// queued, and 2 on any error; other commands exit 1 on error.
+async fn run_cli() -> u8 {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .init();
     let args = Args::parse();
-    run(args).await
+    let error_exit_code = args.command.error_exit_code();
+    match execute(args).await {
+        Ok(outcome) => outcome.exit_code(),
+        Err(error) => {
+            eprintln!("{error}");
+            error_exit_code
+        }
+    }
 }

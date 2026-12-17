@@ -30,11 +30,13 @@ use test_support::fixture_fs::read_file;
 const USERS_GUIDE: &str = include_str!("../../../docs/users-guide.md");
 
 /// Examples that execute safely against the fixture daemon.
-const EXECUTABLE: [&str; 5] = [
+const EXECUTABLE: [&str; 7] = [
     "queue-comment",
     "queue-management",
     "await",
     "await-capture",
+    "isdone",
+    "isdone-poll",
     "hist",
 ];
 
@@ -68,7 +70,7 @@ fn expected_labels(identifier: &str) -> Vec<&'static str> {
     match identifier {
         "queue-comment" => vec!["put", "put"],
         "queue-management" => vec!["list", "bump", "bust", "del"],
-        "await" | "await-capture" => vec!["await"],
+        "await" | "await-capture" | "isdone" | "isdone-poll" => vec!["await"],
         "hist" => vec!["hist", "hist", "hist"],
         _ => panic!("no expected requests for example '{identifier}'"),
     }
@@ -92,6 +94,7 @@ fn assert_output(example: &DocExample, output: &Output) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     match example.identifier.as_str() {
         "await" | "await-capture" => assert_eq!(stdout, format!("{COMMENT_URL}\n")),
+        "isdone" | "isdone-poll" => assert_eq!(stdout, format!("posted {COMMENT_URL}\n")),
         "queue-comment" => assert!(stdout.contains(ENTRY_ID)),
         "queue-management" => assert!(stdout.contains(ENTRY_ID)),
         "hist" => assert!(stdout.contains("No posting history recorded.")),
