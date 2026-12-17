@@ -80,6 +80,35 @@ recorded comment URL also returns an error. Success exits with status 0,
 operation failures with status 1, and invalid command-line arguments with
 status 2.
 
+Use `isdone` to ask once, without waiting, whether a request has finished, for
+example from a polling loop or an automation predicate. "Finished" means the
+request is no longer queued; the command reports how it ended, so the caller
+decides whether that counts as success:
+
+```bash
+comenq isdone 1a2b3c4d
+```
+
+It prints one line on stdout and exits with a `grep`-style status:
+
+| Exit status | stdout                                      | Meaning                            |
+| ----------- | ------------------------------------------- | ---------------------------------- |
+| `0`         | `posted <comment URL>`                      | Posted.                            |
+| `0`         | `posted`                                    | Posted; legacy history has no URL. |
+| `0`         | `not queued: removed or unknown identifier` | Removed, or the ID never existed.  |
+| `1`         | `queued (<ETA> remaining)`                  | Still queued.                      |
+| `2`         | none (message on stderr)                    | Could not tell: see below.         |
+
+_Table 1: `isdone` exit statuses._
+
+Status 2 covers a connection failure, a timeout, an older daemon that predates
+`await`, a daemon at its await capacity, a daemon that is shutting down, and
+any other daemon error. A poller can therefore treat status 1 as "not yet" and
+status 2 as "try again or investigate". Invalid command-line arguments, such as
+a malformed identifier, also exit with status 2. `isdone` never changes the
+queue. The daemon cannot tell a removed request from one that never existed, so
+both report `not queued`.
+
 ## Running as a user service
 
 The daemon also runs unprivileged under `systemd --user`. Install the binaries

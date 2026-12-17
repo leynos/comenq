@@ -182,12 +182,13 @@ providing clarity and maintainability compared to the more verbose builder
 pattern.[^3]
 
 The CLI has a global optional `--socket` override (also available through
-`COMENQ_SOCKET`) and seven subcommands: `put`, `list`, `bump`, `bust`, `del`,
-`await`, and `hist`. `put` accepts `<owner/repo> <pr_number> <comment_body>`
-and an optional `--now`; the other commands accept no positional arguments
-(`list`) or an eight-character entry identifier (`bump`, `bust`, `del`, and
-`await`). `hist` accepts an optional `-n` or `--limit` count. Clap does not bind
-`COMENQ_SOCKET` as an argument environment variable, so `--help` does not show
+`COMENQ_SOCKET`) and eight subcommands: `put`, `list`, `bump`, `bust`, `del`,
+`await`, `isdone`, and `hist`. `put` accepts
+`<owner/repo> <pr_number> <comment_body>` and an optional `--now`; the other
+commands accept no positional arguments (`list`) or an eight-character entry
+identifier (`bump`, `bust`, `del`, `await`, and `isdone`). `hist` accepts an
+optional `-n` or `--limit` count. Clap does not bind `COMENQ_SOCKET` as an
+argument environment variable, so `--help` does not show
 `[env: COMENQ_SOCKET]`; the client resolves the variable at execution time
 through its injected environment provider.
 
@@ -445,6 +446,34 @@ shipped client exposes seven subcommands, all sharing a global `--socket` flag
   the daemon confirms the post; a broken stdout pipe does not change that
   status. Daemon errors, timeouts and lost connections fail the command.
   Disconnecting or interrupting the client leaves the queue unchanged.
+
+- `comenq isdone <id>`: a one-shot form of `await` for polling and automation
+  predicates. It sends the same `Request::Await`, reads exactly one frame
+  within the client reply deadline, prints one line on stdout and disconnects.
+  The daemon notices the departed client on its next bounded write, so the
+  queue is unchanged; no protocol or daemon behaviour is added. "Done" means
+  the request is no longer queued, and the line says how it ended. Exit status
+  follows `grep`: 0 when the request left the queue, 1 while it is still
+  queued, and 2 when the state could not be determined.
+
+  | First frame                                    | stdout                                      | Exit |
+  | ---------------------------------------------- | ------------------------------------------- | ---- |
+  | `waiting`                                      | `queued (<ETA> remaining)`                  | 1    |
+  | `posted`                                       | `posted <comment URL>`                      | 0    |
+  | error `posted comment has no recorded URL`     | `posted`                                    | 0    |
+  | error `unknown comment identifier`             | `not queued: removed or unknown identifier` | 0    |
+  | any other error, timeout, or transport failure | none (message on stderr)                    | 2    |
+
+  _Table: `isdone` frame to exit status mapping._
+
+  The two terminal error messages are the constants
+  `AWAIT_ERROR_POSTED_WITHOUT_URL` and `AWAIT_ERROR_UNKNOWN_IDENTIFIER` in
+  `src/protocol.rs`, shared by the daemon and the client so a rename cannot
+  silently change the mapping. Transport failures include an older daemon's
+  one-shot rejection, classified as for `await`. The library's `execute` returns
+  `CommandOutcome` (`run` discards it); the binary maps `Finished` to 0 and
+  `StillQueued` to 1, and maps errors to 2 for `isdone` and 1 for every other
+  command.
 
 The `<id>` must contain exactly eight hexadecimal characters. An unknown ID
 fails before the first countdown. A failed posting attempt remains queued and

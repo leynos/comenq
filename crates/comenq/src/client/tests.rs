@@ -2,6 +2,7 @@
 mod await_transport;
 mod connect;
 mod history_transport;
+mod isdone_transport;
 mod transport;
 
 use super::{ClientError, render_response};

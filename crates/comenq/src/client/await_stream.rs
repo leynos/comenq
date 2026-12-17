@@ -10,6 +10,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
 use tokio::time::Instant;
 
 /// Wait for a queued comment, writing countdowns to `stderr` and its URL to `stdout`.
@@ -35,6 +36,18 @@ pub async fn await_with_writers(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Result<(), ClientError> {
+    let mut reader = open_await_stream(candidates, id).await?;
+    receive(&mut reader, stdout, stderr).await
+}
+
+/// Connect, send one `await` request and half-close, returning a frame reader.
+///
+/// Shared by `await` and `isdone` so both speak the same request framing and
+/// apply the same connect and write deadlines.
+pub(super) async fn open_await_stream(
+    candidates: &[PathBuf],
+    id: &str,
+) -> Result<BufReader<UnixStream>, ClientError> {
     let bytes = serde_json::to_vec(&Request::Await { id: id.to_owned() })?;
     if bytes.len() > MAX_REQUEST_BYTES {
         return Err(ClientError::RequestTooLarge {
@@ -51,7 +64,24 @@ pub async fn await_with_writers(
     })
     .await
     .map_err(|_| ClientError::ReplyTimeout)??;
-    receive(&mut BufReader::new(stream), stdout, stderr).await
+    Ok(BufReader::new(stream))
+}
+
+/// Read exactly the first await frame within [`CLIENT_REPLY_TIMEOUT`].
+///
+/// A stream that ends before a complete frame is classified with
+/// [`classify_initial_end`], so an older daemon's one-shot rejection stays
+/// distinct from an empty reply.
+pub(super) async fn read_first_event(
+    reader: &mut (impl AsyncBufRead + Unpin),
+) -> Result<AwaitEvent, ClientError> {
+    let outcome = tokio::time::timeout(CLIENT_REPLY_TIMEOUT, read_frame(reader))
+        .await
+        .map_err(|_| ClientError::ReplyTimeout)??;
+    match outcome {
+        FrameOutcome::Frame(event) => Ok(event),
+        FrameOutcome::Ended(bytes) => Err(classify_initial_end(&bytes)),
+    }
 }
 
 struct Countdown {

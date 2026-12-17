@@ -23,7 +23,7 @@ pub(super) fn assert_requests(identifier: &str, requests: &[Request]) {
     match identifier {
         "queue-comment" => assert_queue_comment(requests),
         "queue-management" => assert_queue_management(requests),
-        "await" | "await-capture" => assert_await(requests),
+        "await" | "await-capture" | "isdone" | "isdone-poll" => assert_await(requests),
         "hist" => assert_hist(requests),
         _ => panic!("no request assertions for example '{identifier}'"),
     }

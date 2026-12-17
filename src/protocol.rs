@@ -30,6 +30,17 @@ pub const AWAIT_HEARTBEAT_SECS: u64 = 15;
 /// Client deadline between complete await frames.
 pub const AWAIT_IDLE_TIMEOUT_SECS: u64 = 45;
 
+/// Await error message for an identifier that is not queued and has no token.
+///
+/// The daemon cannot tell a removed entry from one that never existed, so
+/// clients treat this message as "not queued" rather than a failure.
+pub const AWAIT_ERROR_UNKNOWN_IDENTIFIER: &str = "unknown comment identifier";
+/// Await error message for a posted comment whose URL was never recorded.
+///
+/// Legacy history rows predate URL recording, so the comment was posted but
+/// its URL is unavailable.
+pub const AWAIT_ERROR_POSTED_WITHOUT_URL: &str = "posted comment has no recorded URL";
+
 /// One JSON line in an await stream; posted and error frames are terminal.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "snake_case")]
