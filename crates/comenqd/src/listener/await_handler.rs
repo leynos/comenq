@@ -3,7 +3,10 @@
 use super::CLIENT_WRITE_TIMEOUT_SECS;
 use crate::queue::{AwaitOutcome, AwaitToken, SharedQueue};
 use anyhow::Result;
-use comenq_lib::protocol::{AWAIT_HEARTBEAT_SECS, AwaitEvent, MAX_AWAIT_FRAME_BYTES};
+use comenq_lib::protocol::{
+    AWAIT_ERROR_POSTED_WITHOUT_URL, AWAIT_ERROR_UNKNOWN_IDENTIFIER, AWAIT_HEARTBEAT_SECS,
+    AwaitEvent, MAX_AWAIT_FRAME_BYTES,
+};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
@@ -101,12 +104,7 @@ async fn respond(
         Ok(AwaitOutcome::Posted {
             comment_url: None, ..
         }) => ControlFlow::Break(
-            send_terminal(
-                stream,
-                "posted comment has no recorded URL",
-                "posted_without_url",
-            )
-            .await,
+            send_terminal(stream, AWAIT_ERROR_POSTED_WITHOUT_URL, "posted_without_url").await,
         ),
         Ok(AwaitOutcome::Unknown) => {
             ControlFlow::Break(missing_entry(stream, token.as_ref()).await)
@@ -143,7 +141,7 @@ async fn missing_entry(stream: &mut UnixStream, token: Option<&AwaitToken>) -> &
     let (message, outcome) = if token.is_some() {
         ("comment was removed", "removed")
     } else {
-        ("unknown comment identifier", "unknown_identifier")
+        (AWAIT_ERROR_UNKNOWN_IDENTIFIER, "unknown_identifier")
     };
     send_terminal(stream, message, outcome).await
 }

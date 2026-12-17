@@ -367,3 +367,5 @@ async fn request_half_close_is_readable_eof_but_the_waiter_is_still_live() {
     );
     assert_eq!(task.await.expect("join"), "posted");
 }
+
+mod one_frame;
