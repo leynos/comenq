@@ -240,3 +240,81 @@ fn a_pass_over_tied_records_is_not_repeated_on_every_removal() {
     store.prune_await_deletions(3, 2).expect("due again");
     assert_eq!(kept(&store, 9), vec![0, 1, 2, 3, 4, 5]);
 }
+
+fn remove(store: &QueueStore, id: &str, removed_at: u64) {
+    store
+        .write_await_deletion(&entry(id), removed_at)
+        .expect("record removal");
+}
+
+/// The order of removals is the order they were recorded in, not the clock's.
+#[rstest]
+fn a_clock_going_backwards_does_not_age_a_new_removal() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = open_store(&dir);
+    remove(&store, "00000001", 5_000);
+    remove(&store, "00000002", 1_000);
+
+    store.prune_await_deletions(1, 0).expect("prune");
+
+    assert_eq!(kept(&store, 3), vec![2]);
+}
+
+/// A settle cut off after replacing the record leaves it with a new file time.
+#[rstest]
+fn settling_an_older_record_does_not_make_it_newer() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = open_store(&dir);
+    let mut claimed = entry("00000001");
+    claimed.claim_token = Some("token".into());
+    store.write_await_deletion(&claimed, 1_000).expect("record");
+    remove(&store, "00000002", 1_000);
+    store
+        .settle_refused_attempt("00000001", "token")
+        .expect("settle");
+    set_modified(&record_path(&dir, "00000001"), u32::MAX.into(), 0);
+
+    store.prune_await_deletions(1, 0).expect("prune");
+
+    assert_eq!(kept(&store, 3), vec![2]);
+}
+
+/// Counting resumes above what is on disk, also when the last one was cleared.
+#[rstest]
+#[case::all_present(false)]
+#[case::highest_cleared(true)]
+fn removals_after_a_restart_are_newer_than_those_before(#[case] cleared: bool) {
+    let dir = TempDir::new().expect("tempdir");
+    let store = open_store(&dir);
+    remove(&store, "00000002", 5_000);
+    remove(&store, "00000001", 5_000);
+    if cleared {
+        store
+            .clear_await_deletion("00000001", "lifetime")
+            .expect("clear");
+    }
+    let reopened = QueueStore::open(dir.path()).expect("reopen");
+    remove(&reopened, "00000000", 1);
+
+    reopened.prune_await_deletions(1, 0).expect("prune");
+
+    assert_eq!(kept(&reopened, 3), vec![0]);
+}
+
+/// Records without a number, readable or not, rank below every numbered one.
+#[rstest]
+#[case::earlier_daemon(br#"{"incarnation":"gone"}"#)]
+#[case::unreadable(b"{")]
+fn a_record_without_a_number_is_older_than_a_numbered_one(#[case] bytes: &[u8]) {
+    let dir = TempDir::new().expect("tempdir");
+    let old = record_path(&dir, "00000001");
+    fs::create_dir_all(dir.path().join("await-deletions")).expect("directory");
+    fs::write(&old, bytes).expect("write record");
+    set_modified(&old, u32::MAX.into(), 0);
+    let store = open_store(&dir);
+    remove(&store, "00000002", 1);
+
+    store.prune_await_deletions(1, 0).expect("prune");
+
+    assert_eq!(kept(&store, 3), vec![2]);
+}

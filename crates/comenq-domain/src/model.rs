@@ -247,6 +247,16 @@ impl QueuedEntry {
     pub fn is_claimed(&self) -> bool {
         self.claim_token.is_some()
     }
+
+    /// Drop the claim a stopped worker left, reporting whether there was one.
+    ///
+    /// Its attempt was cut off, so the comment may exist: the entry is left
+    /// [`unconfirmed`](Self::unconfirmed).
+    pub fn abandon_claim(&mut self) -> bool {
+        let claimed = self.claim_token.take().is_some();
+        self.unconfirmed |= claimed;
+        claimed
+    }
 }
 
 /// A pending entry paired with its projected seconds-until-post.

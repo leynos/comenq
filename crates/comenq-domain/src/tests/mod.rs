@@ -3,6 +3,7 @@
 mod errors;
 mod properties;
 mod queries;
+mod retention;
 mod scheduling;
 mod status;
 mod support;

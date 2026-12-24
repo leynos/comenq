@@ -6,18 +6,22 @@ use proptest::prelude::*;
 use std::collections::BTreeSet;
 use std::time::{Duration, UNIX_EPOCH};
 
-/// One generated record: its recorded second, its file's time, and whether an
-/// earlier post of the identifier is in history.
+/// One generated record: whether this daemon numbered it, its recorded second,
+/// its file's time, and whether an earlier post is in history.
 #[derive(Debug, Clone)]
 struct Generated {
+    numbered: bool,
     removed_at: u64,
     modified: (u64, u32),
     posted: bool,
 }
 
 fn generated() -> impl Strategy<Value = Generated> {
-    (0..3_u64, (0..3_u64, 0..3_u32), prop::bool::weighted(0.25)).prop_map(
-        |(removed_at, modified, posted)| Generated {
+    let numbered = prop::bool::weighted(0.6);
+    let posted = prop::bool::weighted(0.25);
+    (numbered, 0..3_u64, (0..3_u64, 0..3_u32), posted).prop_map(
+        |(numbered, removed_at, modified, posted)| Generated {
+            numbered,
             removed_at,
             modified,
             posted,
@@ -27,11 +31,17 @@ fn generated() -> impl Strategy<Value = Generated> {
 
 fn write(dir: &TempDir, store: &QueueStore, id: &str, record: &Generated) {
     let path = dir.path().join("await-deletions").join(id);
-    let bytes = format!(
-        r#"{{"incarnation":"gone","removed_at":{}}}"#,
-        record.removed_at
-    );
-    fs::write(&path, bytes).expect("write record");
+    if record.numbered {
+        store
+            .write_await_deletion(&entry(id), record.removed_at)
+            .expect("record removal");
+    } else {
+        let bytes = format!(
+            r#"{{"incarnation":"gone","removed_at":{}}}"#,
+            record.removed_at
+        );
+        fs::write(&path, bytes).expect("write record");
+    }
     let (seconds, nanos) = record.modified;
     fs::File::options()
         .write(true)
@@ -39,20 +49,23 @@ fn write(dir: &TempDir, store: &QueueStore, id: &str, record: &Generated) {
         .and_then(|file| file.set_modified(UNIX_EPOCH + Duration::new(seconds, nanos * 100)))
         .expect("date record");
     if record.posted {
-        let entry = StoredEntry {
-            id: id.into(),
-            incarnation: "earlier".into(),
-            order: 0,
-            flutter_seconds: 0,
-            enqueued_at: 1,
-            not_before: 0,
-            claim_token: None,
-            unconfirmed: false,
-            request: request("posted before"),
-        };
         store
-            .append_history(&HistoryRecord::success(&entry, "hash", 2, None))
+            .append_history(&HistoryRecord::success(&entry(id), "hash", 2, None))
             .expect("record post");
+    }
+}
+
+fn entry(id: &str) -> StoredEntry {
+    StoredEntry {
+        id: id.into(),
+        incarnation: "earlier".into(),
+        order: 0,
+        flutter_seconds: 0,
+        enqueued_at: 1,
+        not_before: 0,
+        claim_token: None,
+        unconfirmed: false,
+        request: request("posted before"),
     }
 }
 
@@ -62,22 +75,32 @@ fn expected(records: &[(String, Generated)], keep: usize, slack: usize) -> BTree
     if records.len() <= keep + slack {
         return all.collect();
     }
+    // Numbered records are as new as their insertion, whatever the clock said;
+    // the others are older, and dated by their times.
+    let age = |index: usize, record: &Generated| {
+        if record.numbered {
+            (1, index as u64, (0, 0))
+        } else {
+            (0, record.removed_at, record.modified)
+        }
+    };
     let mut plain: Vec<_> = records
         .iter()
-        .filter(|(_, record)| !record.posted)
+        .enumerate()
+        .filter(|(_, (_, record))| !record.posted)
+        .map(|(index, (id, record))| (age(index, record), id))
         .collect();
-    let age = |record: &Generated| (record.removed_at, record.modified);
-    plain.sort_by_key(|(_, record)| std::cmp::Reverse(age(record)));
+    plain.sort_by_key(|(age, _)| std::cmp::Reverse(*age));
     // Everything no older than the last record with a place, ties included.
     let oldest_kept = keep
         .min(plain.len())
         .checked_sub(1)
         .and_then(|last| plain.get(last))
-        .map(|(_, record)| age(record));
+        .map(|(age, _)| *age);
     let newest = plain
         .iter()
-        .filter(|(_, record)| oldest_kept.is_some_and(|oldest| age(record) >= oldest))
-        .map(|(id, _)| id.clone());
+        .filter(|(age, _)| oldest_kept.is_some_and(|oldest| *age >= oldest))
+        .map(|(_, id)| (*id).clone());
     let hiding = records.iter().filter(|(_, record)| record.posted);
     newest.chain(hiding.map(|(id, _)| id.clone())).collect()
 }

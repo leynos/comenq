@@ -54,20 +54,6 @@ impl SharedQueue {
         }
     }
 
-    /// Prune removal records off the request path, so `del` neither waits for
-    /// the pass nor fails with it.
-    pub(super) async fn prune_removal_records_in_background(&self) {
-        let keep = self.policy.removal_records_kept;
-        let store = self
-            .with_store("removal_records", |store| Ok(store.clone()))
-            .await;
-        if let Ok(store) = store {
-            drop(tokio::task::spawn_blocking(move || {
-                store.prune_removal_records(keep);
-            }));
-        }
-    }
-
     /// Gather what the removal record and the worker say about `id`.
     async fn removal_facts(&self, id: String) -> Result<StatusFacts, AwaitError> {
         self.with_state("request_state", move |state| {

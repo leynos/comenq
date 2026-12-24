@@ -46,8 +46,10 @@ pub trait QueueRepository {
     /// Replace an existing entry with `entry`.
     fn save(&self, entry: &QueuedEntry) -> Result<(), Self::Error>;
 
-    /// Remove the identified entry, recording that it was removed at
-    /// `removed_at` and whether a posting attempt was then open.
+    /// Remove the identified entry, first durably recording the removal: the
+    /// time `removed_at`, the claim of any posting attempt then open, and
+    /// whether an earlier one left doubt. Records age in the order of these
+    /// calls, whatever the clock says.
     fn remove(&self, id: &EntryId, removed_at: u64) -> Result<(), Self::Error>;
 
     /// Unix time of the most recent successful post, when any.

@@ -10,7 +10,9 @@ use comenq_lib::CommentRequest;
 use uuid::Uuid;
 
 use super::{PutOptions, QueueStore, Result, StoreError, StoredEntry};
-use crate::queue::convert::{comment_from_request, stored_schedule};
+use crate::queue::convert::{
+    comment_from_request, queued_from_stored, stored_from_queued, stored_schedule,
+};
 
 /// Clock fixed at the instant supplied by a synchronous store operation.
 #[derive(Debug, Clone, Copy)]
@@ -150,10 +152,10 @@ impl QueueStore {
 
     /// Clear interrupted claims and assign stable lifetimes to legacy entries.
     pub(super) fn reclaim_claims(&self) -> Result<()> {
-        for mut entry in self.entries()? {
-            let was_claimed = entry.claim_token.take().is_some();
-            // Its attempt was cut off, so the comment may exist.
-            entry.unconfirmed |= was_claimed;
+        for entry in self.entries()? {
+            let mut queued = queued_from_stored(entry)?;
+            let was_claimed = queued.abandon_claim();
+            let mut entry = stored_from_queued(&queued);
             let needs_incarnation = entry.incarnation.is_empty();
             if needs_incarnation {
                 entry.incarnation = Uuid::new_v4().to_string();

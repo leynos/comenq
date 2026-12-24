@@ -3,9 +3,9 @@
 //! One file per identifier, written before its entry is removed and holding no
 //! comment text. It keeps a deleted identifier lifetime from exposing an older
 //! URL, and tells `status` that the request was removed rather than never
-//! queued. Each records its removal time; records from earlier releases are
-//! dated by their modification time. Only the newest are kept, plus any that
-//! still hide an earlier post.
+//! queued. Each is numbered in the order of removal; records from earlier
+//! releases have no number. Only the newest are kept, plus any that still hide
+//! an earlier post.
 
 use super::{QueueStore, Result, StoreError, StoredEntry, is_valid_id};
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,10 @@ fn remove_marker_durably(path: &Path) -> Result<()> {
 #[derive(Debug, Deserialize, Serialize)]
 pub(super) struct AwaitDeletionRecord {
     incarnation: String,
+    /// Place in the order of removals; absent from records written by earlier
+    /// releases, which also ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) sequence: Option<u64>,
     /// Unix time of removal; absent from records written by earlier releases,
     /// which also ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,7 +86,7 @@ pub(crate) struct Removal {
 }
 
 /// Proof that the record lock is held, required to replace or unlink a record.
-pub(super) type RecordGuard<'a> = MutexGuard<'a, ()>;
+pub(super) type RecordGuard<'a> = MutexGuard<'a, u64>;
 
 impl QueueStore {
     /// Check whether the latest queue lifetime was deleted without posting.
@@ -96,10 +100,24 @@ impl QueueStore {
 
     /// Exclude other replacements and unlinks of removal records.
     pub(super) fn lock_records(&self) -> RecordGuard<'_> {
-        // The lock guards files, not data a panic could leave half-written.
+        // A panic leaves the number valid: at worst one is skipped.
         self.record_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Carry on numbering above every record on disk. An unreadable record has
+    /// no number to carry on from.
+    pub(super) fn resume_record_sequence(&self) -> Result<()> {
+        let highest = self
+            .removal_record_ids()?
+            .iter()
+            .filter_map(|id| fs::read(self.await_deletion_path(id).ok()?).ok())
+            .filter_map(|bytes| serde_json::from_slice::<AwaitDeletionRecord>(&bytes).ok())
+            .filter_map(|record| record.sequence)
+            .max();
+        *self.lock_records() = highest.unwrap_or(0);
+        Ok(())
     }
 
     /// Read `id`'s removal record, failing rather than guessing when it
@@ -120,13 +138,17 @@ impl QueueStore {
 
     /// Record a deletion before removing its entry so stale successes stay hidden.
     pub(super) fn write_await_deletion(&self, entry: &StoredEntry, removed_at: u64) -> Result<()> {
+        let mut last = self.lock_records();
+        // Counting one removal at a time cannot exhaust a u64.
+        *last = last.saturating_add(1);
         let record = AwaitDeletionRecord {
             incarnation: entry.incarnation.clone(),
+            sequence: Some(*last),
             removed_at: Some(removed_at),
             attempt: entry.claim_token.clone(),
             unconfirmed: entry.unconfirmed,
         };
-        self.write_record(&self.lock_records(), &entry.id, &record)
+        self.write_record(&last, &entry.id, &record)
     }
 
     fn write_record(
@@ -155,14 +177,7 @@ impl QueueStore {
             return Ok(());
         }
         record.attempt = None;
-        // Keep the file's time: it orders removals made in the same second.
-        let modified = fs::metadata(&path)?.modified()?;
-        self.write_record(&held, id, &record)?;
-        fs::File::options()
-            .write(true)
-            .open(&path)?
-            .set_modified(modified)?;
-        Ok(())
+        self.write_record(&held, id, &record)
     }
 
     /// Remove a deletion marker when the posting belongs to it or its successor.

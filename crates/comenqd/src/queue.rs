@@ -92,6 +92,10 @@ pub struct SharedQueue {
 
 impl SharedQueue {
     /// Open the queue store described by `cfg`.
+    ///
+    /// Opening writes to the queue directory: it creates it if need be,
+    /// recovers interrupted claims and completions, and prunes removal
+    /// records.
     pub fn open(cfg: Arc<Config>) -> StoreResult<Arc<Self>> {
         Self::open_with_clock(cfg, Arc::new(SystemClock))
     }
@@ -352,6 +356,7 @@ mod tests;
 mod attempt;
 mod await_lookup;
 pub(crate) mod convert;
+mod retention;
 mod status;
 pub use await_lookup::{AwaitError, AwaitOutcome, AwaitToken};
 mod store_access;

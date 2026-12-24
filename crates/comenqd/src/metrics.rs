@@ -1,7 +1,6 @@
 //! Bounded Prometheus metrics for daemon reliability and throughput.
 //!
-//! The daemon attempts to expose a local scrape endpoint at
-//! `127.0.0.1:9000/metrics`.
+//! The daemon attempts to expose a scrape endpoint at `127.0.0.1:9000/metrics`.
 //! Metric labels are static, low-cardinality classifications so metrics never
 //! include request content, repository names, file paths, or credentials.
 
@@ -11,6 +10,7 @@ use metrics_exporter_prometheus::{BuildError, PrometheusBuilder};
 #[cfg(test)]
 mod await_tests;
 mod duration;
+pub(crate) mod removals;
 
 pub(crate) use duration::{record_protocol_duration, record_queue_store_duration};
 

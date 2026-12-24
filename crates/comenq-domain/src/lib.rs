@@ -30,6 +30,7 @@ mod error;
 mod model;
 mod policy;
 mod ports;
+mod retention;
 mod service;
 mod status;
 
@@ -39,6 +40,7 @@ pub use model::{
 };
 pub use policy::{QueuePolicy, activity_anchor, derive_entry_id, project_schedule};
 pub use ports::{FlutterSampler, QueueRepository, WallClock};
+pub use retention::{RecordAge, expired_records};
 pub use service::{
     CommandOutcome, PutComment, QueryOutcome, QueueCommand, QueueQuery, QueueService,
     ReleaseOutcome,

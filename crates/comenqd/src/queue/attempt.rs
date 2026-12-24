@@ -39,6 +39,7 @@ impl SharedQueue {
                 // safe; keeping the claim would strand the entry.
                 if let Err(error) = store.settle_refused_attempt(&id, &claim_token) {
                     tracing::warn!(
+                        id = %id,
                         error_kind = error.category(),
                         "Failed to settle a removal record"
                     );
