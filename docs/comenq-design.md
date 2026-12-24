@@ -718,39 +718,39 @@ Doubt about an attempt outlives it, so it is kept on the entry itself as
 `unconfirmed`: set when a claim is released without a refusal, and when startup
 or worker recovery reclaims a claimed entry. No later refusal clears it, `del`
 copies it into the marker, and a new `put` under the same identifier starts
-without it. The field is omitted while false, and earlier daemons ignore it and
-drop it when they rewrite the entry. A marker that cannot be settled after a
-refusal keeps its `attempt`; the claim is released all the same. A marker is
-numbered (`sequence`) in the order of removal, resuming above the highest on
-disk after a restart, and retention goes by that number. Markers from earlier
-releases have none of these fields; they are older than every numbered one,
-ordered by modification time with ties kept. That includes markers an earlier
-daemon writes between a rollback and the next upgrade, which may therefore be
-pruned before older numbered ones. Earlier daemons ignore the added fields.
-Once more than 4,352 markers exist, the daemon keeps the newest 4,096, any as
-old as the last of those, and any whose identifier has a success in history.
-Pruning runs when the queue opens and, in the background, after `del`; a marker
-is unlinked only if it is unchanged when read again under the lock that writers
-take.
+without it. Every entry written now holds the field. One without it was last
+written by an earlier daemon, so its attempts are unknown and it reads as true.
+Earlier daemons ignore the field and drop it when they rewrite the entry. A
+marker that cannot be settled after a refusal keeps its `attempt`; the claim is
+released all the same. A marker is numbered (`sequence`) in the order of
+removal, resuming above the highest on disk after a restart, and retention goes
+by that number. Markers from earlier releases have none of these fields. Their
+order cannot be known, and only those releases write them, so they are never
+pruned. Earlier daemons ignore the added fields. Once more than 4,352 markers
+exist, the daemon keeps the newest 4,096 numbered ones and any whose identifier
+has a success in history. Pruning runs when the queue opens and, in the
+background, after `del`; a marker is unlinked only if it is unchanged when read
+again under the lock that writers take.
 
 The store admits at most 1,024 pending entries and caps total accounted queue
 data at 32 MiB. Accounting includes each regular entry file's raw bytes plus
 its remaining mutation reservation. New puts reserve up to 80 bytes each;
 existing valid entries' remaining reservation is derived from the serialized
-widths of their mutable `order`, `claim_token` and `unconfirmed` fields and,
-for legacy entries, the missing incarnation field. Claim, ordering, doubt and
-incarnation updates consume that reservation, and writes preserve the remaining
-aggregate headroom. A new `put` is rejected before persistence if its
-serialized entry would exceed 2 MiB minus the 80-byte reservation, or if it
-would exceed the aggregate budget. On startup, the daemon fails closed if the
-number of existing regular `.json` files exceeds 1,024, or their raw bytes plus
-remaining reservations exceed 32 MiB. It also fails closed if a valid entry
-lacks enough room below the 2 MiB per-file cap for every reachable `order`,
-`claim_token` or incarnation mutation. Startup leaves these files untouched; an
-operator must remove or repair the excess data before restarting. Reads accept
-files up to 2 MiB; oversized or corrupt files are logged and skipped by
-`entries()`, provided the startup count and aggregate-size checks pass. Their
-raw bytes still count towards the aggregate admission budget.
+widths of their mutable `order` and `claim_token` fields, less the size of
+`unconfirmed` where the entry already holds it and, for legacy entries, plus
+the missing incarnation field. Claim, ordering, doubt and incarnation updates
+consume that reservation, and writes preserve the remaining aggregate headroom.
+A new `put` is rejected before persistence if its serialized entry would exceed
+2 MiB minus the 80-byte reservation, or if it would exceed the aggregate
+budget. On startup, the daemon fails closed if the number of existing regular
+`.json` files exceeds 1,024, or their raw bytes plus remaining reservations
+exceed 32 MiB. It also fails closed if a valid entry lacks enough room below
+the 2 MiB per-file cap for every reachable `order`, `claim_token` or
+incarnation mutation. Startup leaves these files untouched; an operator must
+remove or repair the excess data before restarting. Reads accept files up to 2
+MiB; oversized or corrupt files are logged and skipped by `entries()`, provided
+the startup count and aggregate-size checks pass. Their raw bytes still count
+towards the aggregate admission budget.
 
 The `list` response contains at most 1,024 scheduled entries, and client and
 daemon response bodies are limited to 2 MiB. If the complete ordered list would

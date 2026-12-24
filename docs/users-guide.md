@@ -648,8 +648,9 @@ A removed request then reads as one of these:
   whether the request was removed during it or while waiting for a retry. Check
   the pull request when that matters.
 
-Attempts made by a daemon from an earlier release are not recorded, unless one
-was still open when the new daemon started.
+A request still queued from an earlier release may have been attempted without
+any note of it, so removing it also reads as
+`removed, but it may have been posted`.
 
 ### Unknown identifiers
 
@@ -662,8 +663,9 @@ The daemon keeps a record of each removed request: its identifier and the time,
 never the comment text. It keeps at least the 4096 most recent, in the order
 they were removed whatever the clock said, pruning at startup and after each
 further 256 removals, so a long-removed request reads as unknown. Records that
-still hide an earlier post under the same identifier are kept besides. A record
-the daemon cannot read gives status 2, not `removed`.
+still hide an earlier post under the same identifier are kept besides, as are
+all records written by earlier releases, which have no place in that order. A
+record the daemon cannot read gives status 2, not `removed`.
 
 `isdone` searches the whole posting history, newest first, and stops at the
 post it wants, so a posted request is found however old it is. Only an unknown

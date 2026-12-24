@@ -168,29 +168,34 @@ The entry's `unconfirmed` flag carries doubt from one attempt to the next.
 `QueueService::release_unconfirmed` sets it, as does the reclaiming of a
 claimed entry at startup or worker recovery, and `del` copies it into the
 marker. A marker with no `attempt` therefore reads `Removed` only when the flag
-is unset. A failure to settle a marker after a refusal is logged, never
-returned, so the claim is always released. A marker that cannot be parsed is an
-error, so the client reports that it cannot tell.
+is unset. An entry without the field was last written by an earlier daemon and
+reads as unconfirmed; dispatch, ordering and retries do not consult the flag. A
+failure to settle a marker after a refusal is logged, never returned, so the
+claim is always released. A marker that cannot be parsed is an error, so the
+client reports that it cannot tell.
 
 A marker records `sequence`, its place in the order of removals, given under
 the record lock: the store reads the highest number on disk when it opens and
 counts on in memory. Retention goes by that number alone, so neither the clock
 nor a file time can age a new removal; settling a refusal keeps the number.
-Markers written by earlier releases have none. They are older than every
-numbered one and are ordered among themselves by modification time, which may
-tie; an unreadable marker counts as one of them. `removed_at`, from the queue's
-clock, is kept as information. Earlier daemons ignore both fields.
+Markers written by earlier releases have none. Their order cannot be known, and
+there are only as many as those releases left, since they never pruned; they
+are kept and take no place, as are unparsable ones. `removed_at`, from the
+queue's clock, is kept as information. Earlier daemons ignore both fields.
 
 When the queue opens, and after a `del` in a background task, the store prunes
 when more than 4352 markers exist. `comenq_domain::expired_records` chooses
-them: all but the newest `QueuePolicy::removal_records_kept` (4096) and any as
-old as the last of those. Markers whose identifier has a successful attempt in
-history are not offered, since dropping one would let an older URL resurface,
-so the count can exceed the limit. Every pass, even one that could drop
-nothing, makes the next wait for 256 more markers, which bounds how often the
-markers and history are read. A pass takes no queue lock; it unlinks a marker
-only after reading it again, unchanged, under the record lock that writers also
-take. A failed pass is logged, counted and never fails `del`.
+them: the numbered ones outside the newest `QueuePolicy::removal_records_kept`
+(4096). Markers whose identifier has a successful attempt in history are not
+offered, since dropping one would let an older URL resurface, so the count can
+exceed the limit. Every pass, even one that could drop nothing, makes the next
+wait for 256 more markers, which bounds how often the markers and history are
+read. A pass takes no queue lock; it unlinks a marker only after reading it
+again, unchanged, under the record lock that writers also take. A failed pass,
+including one that cannot read a marker, is logged, counted and never fails
+`del`. Opening the store does fail on a marker it cannot read, though not on
+one it cannot parse. Every caller of a prune, whether or not it ran a pass,
+then sets the record gauge from the directory under the record lock.
 
 The status query and the pruning trigger stay on `SharedQueue` rather than in a
 unit of their own: the query needs the queue lock, the state generation and the

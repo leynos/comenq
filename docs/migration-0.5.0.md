@@ -35,19 +35,18 @@ Requests removed before the upgrade are reported as removed if the daemon still
 holds their deletion markers, subject to the retention described in the
 [users' guide](users-guide.md#unknown-identifiers).
 
-Posting attempts that failed before the upgrade are not recorded either, so a
-request queued then and removed afterwards reads as `removed` even if one of
-those attempts might have created the comment. An attempt still open when the
-new daemon starts is recorded.
+An earlier daemon did not note whether a posting attempt might have created the
+comment. A request still queued at the upgrade therefore reads as
+`removed, but it may have been posted` if it is then removed, whether or not it
+was ever attempted. It is posted and retried as before.
 
 ## What does not need to change
 
 Existing commands keep their output, exit statuses and wire format, and a new
 daemon serves older clients. The daemon now numbers its deletion markers and
 records in them the removal time and any posting attempt open or in doubt; a
-daemon from the previous release still reads them. Markers such a daemon writes
-after a rollback have no number, so after upgrading again they count as older
-than every numbered one and may be pruned sooner.
+daemon from the previous release still reads them. Markers without a number,
+written by earlier releases, are never pruned.
 
 Library consumers: `comenq_lib::protocol` gains `Request::Status`,
 `RequestState` and a `status` field on `Response::Ok`, so exhaustive matches on
