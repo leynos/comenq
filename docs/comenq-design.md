@@ -720,14 +720,18 @@ or worker recovery reclaims a claimed entry. No later refusal clears it, `del`
 copies it into the marker, and a new `put` under the same identifier starts
 without it. The field is omitted while false, and earlier daemons ignore it and
 drop it when they rewrite the entry. A marker that cannot be settled after a
-refusal keeps its `attempt`; the claim is released all the same. Markers from
-earlier releases have neither field and are dated by their modification time;
-earlier daemons ignore both. Once more than 4,352 markers exist, the daemon
-keeps the newest 4,096 by removal second and then modification time, every
-marker tied on both with the oldest of those (so the count can exceed 4,096),
-and any marker whose identifier has a success in history. Pruning runs when the
-queue opens and, in the background, after `del`; a marker is unlinked only if
-it is unchanged when read again under the lock that writers take.
+refusal keeps its `attempt`; the claim is released all the same. A marker is
+numbered (`sequence`) in the order of removal, resuming above the highest on
+disk after a restart, and retention goes by that number. Markers from earlier
+releases have none of these fields; they are older than every numbered one,
+ordered by modification time with ties kept. That includes markers an earlier
+daemon writes between a rollback and the next upgrade, which may therefore be
+pruned before older numbered ones. Earlier daemons ignore the added fields.
+Once more than 4,352 markers exist, the daemon keeps the newest 4,096, any as
+old as the last of those, and any whose identifier has a success in history.
+Pruning runs when the queue opens and, in the background, after `del`; a marker
+is unlinked only if it is unchanged when read again under the lock that writers
+take.
 
 The store admits at most 1,024 pending entries and caps total accounted queue
 data at 32 MiB. Accounting includes each regular entry file's raw bytes plus

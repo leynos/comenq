@@ -659,8 +659,8 @@ An identifier that was never queued exits with status 2 and this message:
 > to tell`
 
 The daemon keeps a record of each removed request: its identifier and the time,
-never the comment text. It keeps at least the 4096 most recent, and any removed
-at the same instant as the oldest of those, pruning at startup and after each
+never the comment text. It keeps at least the 4096 most recent, in the order
+they were removed whatever the clock said, pruning at startup and after each
 further 256 removals, so a long-removed request reads as unknown. Records that
 still hide an earlier post under the same identifier are kept besides. A record
 the daemon cannot read gives status 2, not `removed`.
@@ -831,6 +831,10 @@ The stable metric names and labels are:
 - `comenqd_queue_entries` for the current pending-entry count, without labels.
 - `comenqd_queue_bytes` for persisted entry-record bytes plus reserved
   mutation headroom, without labels.
+- `comenqd_removal_records` for the number of removal records, without labels,
+  as of the last start or `del`.
+- `comenqd_removal_prune_passes_total{outcome=removed|unchanged|failed}` for
+  passes that prune removal records.
 - `comenqd_cooldown_wait_duration_seconds` for cooldown wait durations.
 - `comenqd_github_posts_total{outcome=success|api_error|timeout}` for GitHub
   comment-post outcomes.

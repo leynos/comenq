@@ -172,20 +172,25 @@ is unset. A failure to settle a marker after a refusal is logged, never
 returned, so the claim is always released. A marker that cannot be parsed is an
 error, so the client reports that it cannot tell.
 
-A marker records `removed_at`, taken from the queue's clock. Markers written by
-earlier releases lack it and are dated by their modification time, which also
-orders removals made within one second; earlier daemons ignore the added
-fields. When the queue opens, and after a `del` in a background task, the store
-prunes when more than 4352 markers exist: it keeps the newest
-`QueuePolicy::removal_records_kept` (4096) and every marker tied on time with
-the oldest of those, since nothing says which of two came first, besides any
-whose identifier has a successful attempt in history, since dropping one of
-those would let an older URL resurface. The count can therefore exceed the
-limit. Every pass, even one that could drop nothing, makes the next wait for
-256 more markers, which bounds how often the markers and history are read. A
-pass takes no queue lock; it unlinks a marker only after reading it again,
-unchanged, under the record lock that writers also take. A failed pass is
-logged and never fails `del`.
+A marker records `sequence`, its place in the order of removals, given under
+the record lock: the store reads the highest number on disk when it opens and
+counts on in memory. Retention goes by that number alone, so neither the clock
+nor a file time can age a new removal; settling a refusal keeps the number.
+Markers written by earlier releases have none. They are older than every
+numbered one and are ordered among themselves by modification time, which may
+tie; an unreadable marker counts as one of them. `removed_at`, from the queue's
+clock, is kept as information. Earlier daemons ignore both fields.
+
+When the queue opens, and after a `del` in a background task, the store prunes
+when more than 4352 markers exist. `comenq_domain::expired_records` chooses
+them: all but the newest `QueuePolicy::removal_records_kept` (4096) and any as
+old as the last of those. Markers whose identifier has a successful attempt in
+history are not offered, since dropping one would let an older URL resurface,
+so the count can exceed the limit. Every pass, even one that could drop
+nothing, makes the next wait for 256 more markers, which bounds how often the
+markers and history are read. A pass takes no queue lock; it unlinks a marker
+only after reading it again, unchanged, under the record lock that writers also
+take. A failed pass is logged, counted and never fails `del`.
 
 The status query and the pruning trigger stay on `SharedQueue` rather than in a
 unit of their own: the query needs the queue lock, the state generation and the
@@ -318,6 +323,10 @@ The stable metric vocabulary is:
 - `comenqd_queue_entries` for the current pending-entry count, without labels.
 - `comenqd_queue_bytes` for persisted entry-record bytes plus reserved
   mutation headroom, without labels.
+- `comenqd_removal_records` for the number of removal records, without labels,
+  as of the last start or `del`.
+- `comenqd_removal_prune_passes_total{outcome=removed|unchanged|failed}` for
+  passes that prune removal records.
 - `comenqd_cooldown_wait_duration_seconds` for cooldown wait durations.
 - `comenqd_github_posts_total{outcome=success|api_error|timeout}` for GitHub
   comment-post outcomes.

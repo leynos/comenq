@@ -43,9 +43,11 @@ new daemon starts is recorded.
 ## What does not need to change
 
 Existing commands keep their output, exit statuses and wire format, and a new
-daemon serves older clients. The daemon now records a removal time, and any
-posting attempt open or in doubt at the time, in its deletion markers; a daemon
-from the previous release still reads them.
+daemon serves older clients. The daemon now numbers its deletion markers and
+records in them the removal time and any posting attempt open or in doubt; a
+daemon from the previous release still reads them. Markers such a daemon writes
+after a rollback have no number, so after upgrading again they count as older
+than every numbered one and may be pruned sooner.
 
 Library consumers: `comenq_lib::protocol` gains `Request::Status`,
 `RequestState` and a `status` field on `Response::Ok`, so exhaustive matches on
