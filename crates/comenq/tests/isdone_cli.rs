@@ -61,6 +61,11 @@ fn state(state: RequestState) -> Vec<u8> {
 #[case::posted(state(RequestState::Posted { comment_url: Some(COMMENT_URL.into()) }), 0, "posted https://github.com/o/r/issues/1#issuecomment-1\n")]
 #[case::posted_without_url(state(RequestState::Posted { comment_url: None }), 0, "posted\n")]
 #[case::removed(state(RequestState::Removed), 0, "removed\n")]
+#[case::removal_pending(
+    state(RequestState::RemovalPending),
+    1,
+    "removal pending: a post is in progress\n"
+)]
 #[case::queued(state(RequestState::Queued { eta_seconds: 90 }), 1, "queued (1m 30s remaining)\n")]
 #[tokio::test]
 async fn reports_completed_and_queued_requests_on_stdout(

@@ -342,6 +342,7 @@ impl SharedQueue {
             })
             .await;
         if result.is_ok() {
+            self.prune_removal_records_in_background().await;
             self.mutation_finished().await;
         }
         result

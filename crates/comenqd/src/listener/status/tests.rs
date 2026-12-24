@@ -181,7 +181,7 @@ enum PostEnd {
 #[case::accepted(PostEnd::Accepted, posted())]
 #[case::refused(PostEnd::Refused, RequestState::Removed)]
 #[tokio::test]
-async fn removing_an_entry_being_posted_stays_queued_until_the_attempt_ends(
+async fn removing_an_entry_being_posted_is_pending_until_the_attempt_ends(
     #[case] end: PostEnd,
     #[case] state: RequestState,
 ) {
@@ -194,7 +194,7 @@ async fn removing_an_entry_being_posted_stays_queued_until_the_attempt_ends(
 
     assert_eq!(
         ask(&queue, &id).await.expect("ask"),
-        Response::status(RequestState::Queued { eta_seconds: 0 })
+        Response::status(RequestState::RemovalPending)
     );
 
     match end {
@@ -230,4 +230,49 @@ async fn after_a_restart_no_post_is_in_flight_so_the_removal_stands() {
         ask(&reopened, &id).await.expect("ask"),
         Response::status(RequestState::Removed)
     );
+}
+
+#[tokio::test]
+async fn an_unreadable_removal_record_is_not_reported_as_removed() {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let id = put(&queue, "damaged").await.expect("put");
+    queue.del(&id).await.expect("del");
+    let record = queue.config().queue_path.join("await-deletions").join(&id);
+    assert!(record.is_file(), "{}", record.display());
+    std::fs::write(record, b"{").expect("damage");
+
+    let reply = ask(&queue, &id).await.expect("ask");
+
+    assert!(matches!(reply, Response::Error { .. }), "{reply:?}");
+}
+
+/// Pruning runs behind `del`, which neither waits for it nor fails with it.
+#[rstest]
+#[case::prunes(false, 4_096)]
+#[case::cannot_prune(true, 4_354)]
+#[tokio::test]
+async fn del_succeeds_whether_or_not_pruning_does(#[case] broken: bool, #[case] expected: usize) {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let records = queue.config().queue_path.join("await-deletions");
+    for number in 0..4_353 {
+        std::fs::write(records.join(format!("{number:08x}")), b"{}").expect("record");
+    }
+    if broken {
+        // Pruning must read history to spare records; a directory cannot be read.
+        std::fs::create_dir(queue.config().queue_path.join("history.jsonl")).expect("block");
+    }
+    let id = put(&queue, "one more").await.expect("put");
+
+    queue.del(&id).await.expect("del");
+
+    let count = || std::fs::read_dir(&records).expect("list").count();
+    for _ in 0..200 {
+        if !broken && count() == expected {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(count(), expected);
 }

@@ -54,7 +54,6 @@ impl QueueRepository for QueueStore {
         let entry = QueueStore::find(self, id.as_str())?;
         self.write_await_deletion(&entry)?;
         fs::remove_file(self.entry_path(id.as_str())?)?;
-        self.prune_removal_records();
         Ok(())
     }
 

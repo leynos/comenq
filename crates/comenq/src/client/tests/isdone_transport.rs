@@ -16,6 +16,11 @@ const URL: &str = "https://github.com/o/r/issues/1#issuecomment-1";
 #[case::posted(RequestState::Posted { comment_url: Some(URL.into()) }, "posted https://github.com/o/r/issues/1#issuecomment-1", CommandOutcome::Finished)]
 #[case::posted_legacy(RequestState::Posted { comment_url: None }, "posted", CommandOutcome::Finished)]
 #[case::removed(RequestState::Removed, "removed", CommandOutcome::Finished)]
+#[case::removal_pending(
+    RequestState::RemovalPending,
+    "removal pending: a post is in progress",
+    CommandOutcome::StillQueued
+)]
 fn completed_and_queued_states_map_to_an_outcome(
     #[case] state: RequestState,
     #[case] line: &str,

@@ -119,6 +119,8 @@ pub enum RequestState {
         /// Full GitHub comment URL, absent in legacy history.
         comment_url: Option<String>,
     },
+    /// Removed from the queue while being posted; the comment may still appear.
+    RemovalPending,
     /// Removed from the queue without being posted.
     Removed,
     /// Neither queued nor recorded: never queued, or too old to tell.

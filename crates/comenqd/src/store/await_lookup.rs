@@ -108,6 +108,21 @@ impl QueueStore {
         )
     }
 
+    /// Resolve a completion for `status`, reading at most the newest `limit`
+    /// history records so that a poll's cost does not grow with the log.
+    pub(crate) fn resolve_recent_completion(&self, id: &str, limit: usize) -> Result<AwaitState> {
+        if self.await_lifetime_was_deleted(id)? {
+            return Ok(AwaitState::Unknown);
+        }
+        let record = history::recent_completion(&self.history_path, id, limit)?;
+        Ok(
+            record.map_or(AwaitState::Unknown, |record| AwaitState::Posted {
+                comment_url: record.comment_url,
+                posted_at: record.posted_at,
+            }),
+        )
+    }
+
     /// Project a selected entry using the same scheduling rules as `list`.
     fn pending_await_state(
         &self,

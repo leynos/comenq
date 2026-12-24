@@ -60,6 +60,10 @@ pub(super) fn report(state: RequestState) -> Result<(String, CommandOutcome), Cl
             ("posted".to_owned(), CommandOutcome::Finished)
         }
         RequestState::Removed => ("removed".to_owned(), CommandOutcome::Finished),
+        RequestState::RemovalPending => (
+            "removal pending: a post is in progress".to_owned(),
+            CommandOutcome::StillQueued,
+        ),
         RequestState::Queued { eta_seconds } => (
             format!("queued ({})", render_remaining(eta_seconds)),
             CommandOutcome::StillQueued,

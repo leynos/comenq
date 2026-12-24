@@ -16,6 +16,7 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::num::ParseIntError;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 /// Sub-directory of the queue path holding one JSON file per entry.
 const ENTRIES_DIR: &str = "entries";
 /// Maximum entries retained by the durable queue, independent of wire limits.
@@ -167,6 +168,9 @@ pub struct QueueStore {
     last_attempt_path: PathBuf,
     completion_path: PathBuf,
     history_path: PathBuf,
+    /// Removal-record count below which the next pruning pass is skipped,
+    /// shared so that only one pass runs at a time.
+    prune_floor: Arc<Mutex<usize>>,
 }
 
 impl QueueStore {
@@ -183,6 +187,7 @@ impl QueueStore {
             last_attempt_path: queue_path.join(LAST_ATTEMPT_FILE),
             completion_path: queue_path.join(COMPLETION_FILE),
             history_path: queue_path.join(HISTORY_FILE),
+            prune_floor: Arc::default(),
         };
         store.reconcile_completion()?;
         store.validate_existing_limits()?;

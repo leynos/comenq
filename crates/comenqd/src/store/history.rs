@@ -312,6 +312,24 @@ fn invalid_position() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "history cursor is invalid")
 }
 
+/// Find a success for `id` among the newest `limit` records.
+pub(super) fn recent_completion(
+    path: &Path,
+    id: &str,
+    limit: usize,
+) -> Result<Option<HistoryRecord>> {
+    let Some((mut file, end)) = open_history_snapshot(path, true)? else {
+        return Ok(None);
+    };
+    let matches = |record: &HistoryRecord| record.id == id && record.success;
+    let mut seen = 0;
+    let last = recent::scan_reverse(path, &mut file, end, 0, |_, record| {
+        seen += 1;
+        matches(record) || seen >= limit
+    })?;
+    Ok(last.filter(matches))
+}
+
 /// Return those of `ids` that have a successful attempt on record.
 pub(super) fn completed_ids(path: &Path, ids: &HashSet<String>) -> Result<HashSet<String>> {
     let mut found = HashSet::new();
