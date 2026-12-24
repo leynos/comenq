@@ -183,3 +183,21 @@ async fn a_record_may_go_once_no_success_can_arrive(#[case] restart: bool) {
     let status = queue.request_state(&id).await.expect("status");
     assert_eq!(status, RequestStatus::Unknown);
 }
+
+/// Nothing was under way at selection; the claim comes before the unlink.
+#[tokio::test]
+async fn a_claim_during_a_pass_leaves_the_record() {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let id = put(&queue).await.expect("put");
+    queue.del(&id).await.expect("del");
+    let store = store(&queue).await.expect("store");
+
+    let removed = store.prune_pausing(0, 0, || store.post_started(&id));
+
+    assert_eq!(removed.expect("pass"), Some(0));
+    assert_eq!(
+        queue.request_state(&id).await.expect("status"),
+        RequestStatus::Removed
+    );
+}

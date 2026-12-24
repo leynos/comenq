@@ -22,6 +22,7 @@ mod await_stream;
 mod connect;
 mod error;
 mod isdone;
+mod reply;
 #[doc(hidden)]
 pub use await_stream::await_with_writers;
 use connect::connect_first;
@@ -29,6 +30,7 @@ pub use error::ClientError;
 pub use isdone::CommandOutcome;
 #[doc(hidden)]
 pub use isdone::isdone_with_writer;
+use reply::{Payload, payload};
 
 /// Maximum time to wait for a complete daemon reply.
 const CLIENT_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -215,16 +217,12 @@ async fn run_history_pages(
             cursor,
         };
         let response = transact(candidates, &request).await?;
-        let (history, next_cursor) = match response {
-            Response::Error { message } => return Err(ClientError::Daemon(message)),
-            Response::Ok {
-                entry: None,
-                entries: None,
-                history: Some(history),
-                next_cursor,
-                status: None,
-            } => (history, next_cursor),
-            _ => return Err(ClientError::UnexpectedResponse),
+        let Payload::History {
+            records: history,
+            next_cursor,
+        } = payload(response)?
+        else {
+            return Err(ClientError::UnexpectedResponse);
         };
         if !history.is_empty() {
             found_records = true;
@@ -253,45 +251,34 @@ fn render_reply<W: Write>(
     now: u64,
     writer: &mut W,
 ) -> Result<(), ClientError> {
-    let (entry, entries, history) = match response {
-        Response::Error { message } => return Err(ClientError::Daemon(message)),
-        Response::Ok {
-            entry,
-            entries,
-            history,
-            ..
-        } => (entry, entries, history),
-    };
-    render_response(command, entry, entries, history, now, writer)
+    render_response(command, payload(response)?, now, writer)
 }
 
-/// Render a response whose shape has already been checked against `command`.
+/// Render the payload, if it is the one `command` asks for.
 fn render_response<W: Write>(
     command: &Command,
-    entry: Option<comenq_lib::protocol::PendingEntry>,
-    entries: Option<Vec<comenq_lib::protocol::PendingEntry>>,
-    history: Option<Vec<HistoryEntry>>,
+    payload: Payload,
     now: u64,
     writer: &mut W,
 ) -> Result<(), ClientError> {
-    match (command, entry, entries, history) {
-        (Command::Put { .. }, Some(entry), None, None) => {
+    match (command, payload) {
+        (Command::Put { .. }, Payload::Entry(entry)) => {
             let _ = write_line(writer, &render_put(&entry))?;
         }
-        (Command::List, None, Some(entries), None) => {
+        (Command::List, Payload::Entries(entries)) => {
             render_list_reply(entries, writer)?;
         }
-        (Command::Bump { id }, None, None, None) => {
+        (Command::Bump { id }, Payload::Nothing) => {
             let _ = write_line(writer, &format!("Moved {id} to the head of the queue."))?;
         }
-        (Command::Bust { id }, None, None, None) => {
+        (Command::Bust { id }, Payload::Nothing) => {
             let _ = write_line(writer, &format!("Moved {id} to the tail of the queue."))?;
         }
-        (Command::Del { id }, None, None, None) => {
+        (Command::Del { id }, Payload::Nothing) => {
             let _ = write_line(writer, &format!("Removed {id} from the queue."))?;
         }
-        (Command::Hist { .. }, None, None, Some(history)) => {
-            render_history_reply(&history, now, writer)?;
+        (Command::Hist { .. }, Payload::History { records, .. }) => {
+            render_history_reply(&records, now, writer)?;
         }
         _ => return Err(ClientError::UnexpectedResponse),
     }

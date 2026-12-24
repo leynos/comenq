@@ -8,6 +8,7 @@
 //! The command dispatch calls it for scripts that poll, which must not block as
 //! `await` does.
 
+use super::reply::{Payload, payload};
 use super::{ClientError, transact, write_line};
 use crate::output::{render_remaining, terminal_safe};
 use comenq_lib::protocol::{Request, RequestState, Response};
@@ -98,16 +99,13 @@ pub(super) fn report(state: RequestState) -> Result<(String, CommandOutcome), Cl
 
 /// Read the request's state out of the daemon's reply.
 fn state_from(response: Response) -> Result<RequestState, ClientError> {
-    match response {
-        Response::Ok {
-            status: Some(state),
-            ..
-        } => Ok(state),
-        Response::Error { message } if message.starts_with(UNSUPPORTED_STATUS) => {
+    match payload(response) {
+        Ok(Payload::Status(state)) => Ok(state),
+        Ok(_) => Err(ClientError::UnexpectedResponse),
+        Err(ClientError::Daemon(message)) if message.starts_with(UNSUPPORTED_STATUS) => {
             Err(ClientError::DaemonOutdated)
         }
-        Response::Error { message } => Err(ClientError::Daemon(message)),
-        Response::Ok { .. } => Err(ClientError::UnexpectedResponse),
+        Err(error) => Err(error),
     }
 }
 

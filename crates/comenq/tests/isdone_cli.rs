@@ -110,6 +110,31 @@ async fn undetermined_answers_exit_two_with_a_stderr_message(
     Ok(())
 }
 
+/// A reply carrying a state and another payload does not match the request.
+#[rstest]
+#[case::entry(
+    r#""entry":{"id":"1a2b3c4d","eta_seconds":1,"owner":"o","repo":"r","pr_number":1,"body":"b"}"#
+)]
+#[case::entries(r#""entries":[]"#)]
+#[case::history(r#""history":[]"#)]
+#[case::cursor(r#""next_cursor":{"offset":1,"end_offset":2}"#)]
+#[tokio::test]
+async fn a_mixed_reply_exits_two(#[case] extra: &str) -> Result<(), Box<dyn Error>> {
+    let reply = String::from_utf8(state(RequestState::Removed))?;
+    let mixed = reply.replacen(r#""status""#, &format!(r#"{extra},"status""#), 1);
+    serde_json::from_str::<Response>(&mixed)?;
+
+    let output = isdone_against(mixed.into_bytes()).await?;
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr)?,
+        "unexpected reply from daemon\n"
+    );
+    Ok(())
+}
+
 /// A runtime that cannot start must not read as "still queued".
 ///
 /// Tokio panics when asked for no workers, and returns an error when it cannot
