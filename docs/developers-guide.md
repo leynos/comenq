@@ -186,16 +186,24 @@ queue's clock, is kept as information. Earlier daemons ignore both fields.
 When the queue opens, and after a `del` in a background task, the store prunes
 when more than 4352 markers exist. `comenq_domain::expired_records` chooses
 them: the numbered ones outside the newest `QueuePolicy::removal_records_kept`
-(4096). Markers whose identifier has a successful attempt in history are not
-eligible, since dropping one would let an older URL resurface, so the count can
-exceed the limit. Every pass, even one that could drop nothing, makes the next
-wait for 256 more markers, which bounds how often the markers and history are
-read. A pass takes no queue lock; it unlinks a marker only after reading it
-again, unchanged, under the record lock that writers also take. A failed pass,
-including one that cannot read a marker, is logged, counted and never fails
-`del`. Opening the store does fail on a marker it cannot read, though not on
-one it cannot parse. Every caller of a prune, whether or not it ran a pass,
-then sets the record gauge from the directory under the record lock.
+(4096). A marker is not eligible while a success for its identifier is on
+record or can still arrive, since dropping it would let that URL be reported
+for a later request under the same identifier; the count can therefore exceed
+the limit. "Can still arrive" is a mark in the store naming the post under way,
+set at the claim and cleared only once the success is in history, or once the
+attempt has failed or its worker is gone. Every pass, even one that could drop
+nothing, makes the next wait for 256 more markers, which bounds how often the
+markers and history are read.
+
+A pass takes no queue lock. It notes the length of history before reading it,
+and decides each marker again under the record lock: unchanged, its identifier
+not being posted, and history no longer. A completion appends before it clears
+the mark, under the same lock, so one of the two always shows. If history has
+grown the pass stops and leaves the rest, without putting off the next one. A
+failed pass, including one that cannot read a marker, is logged, counted and
+never fails `del`. Opening the store does fail on a marker it cannot read,
+though not on one it cannot parse. Every caller of a prune, whether or not it
+ran a pass, then sets the record gauge from the directory under the record lock.
 
 The status query and the pruning trigger stay on `SharedQueue` rather than in a
 unit of their own: the query needs the queue lock, the state generation and the

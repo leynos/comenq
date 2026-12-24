@@ -727,10 +727,12 @@ removal, resuming above the highest on disk after a restart, and retention goes
 by that number. Markers from earlier releases have none of these fields. Their
 order cannot be known, and only those releases write them, so they are never
 pruned. Earlier daemons ignore the added fields. Once more than 4,352 markers
-exist, the daemon keeps the newest 4,096 numbered ones and any whose identifier
-has a success in history. Pruning runs when the queue opens and, in the
-background, after `del`; a marker is unlinked only if it is unchanged when read
-again under the lock that writers take.
+exist, the daemon keeps the newest 4,096 numbered ones, any whose identifier
+has a success in history, and any whose identifier is being posted, so that no
+success can appear for an identifier whose latest removal has been forgotten.
+Pruning runs when the queue opens and, in the background, after `del`; a marker
+is unlinked only if it is unchanged when read again under the lock that writers
+take.
 
 The store admits at most 1,024 pending entries and caps total accounted queue
 data at 32 MiB. Accounting includes each regular entry file's raw bytes plus

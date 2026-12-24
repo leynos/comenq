@@ -664,9 +664,9 @@ never the comment text. It keeps at least the 4096 most recent, in the order
 they were removed whatever the clock said, pruning at startup and after each
 further 256 removals, so a long-removed request may read as unknown, if its
 record has been pruned; some older records are kept. Records that still hide an
-earlier post under the same identifier are kept besides, as are all records
-written by earlier releases, which have no place in that order. A record the
-daemon cannot read gives status 2, not `removed`.
+earlier post under the same identifier, or one still being made, are kept
+besides, as are all records written by earlier releases, which have no place in
+that order. A record the daemon cannot read gives status 2, not `removed`.
 
 `isdone` searches the whole posting history, newest first, and stops at the
 post it wants, so a posted request is found however old it is. Only an unknown
