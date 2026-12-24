@@ -12,8 +12,9 @@ pub struct QueuePolicy {
     pub cooldown_seconds: u64,
     /// Inclusive upper bound for sampled flutter, in seconds.
     pub flutter_max_seconds: u64,
-    /// Removal records kept, so a removed request can be told from an unknown
-    /// one. Records that still hide an earlier post are kept besides.
+    /// How many of the newest removal records are kept, so a removed request
+    /// can be told from an unknown one. Which records take these places, and
+    /// which are kept besides, is [`expired_records`](crate::expired_records).
     pub removal_records_kept: usize,
 }
 

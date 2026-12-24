@@ -187,7 +187,7 @@ When the queue opens, and after a `del` in a background task, the store prunes
 when more than 4352 markers exist. `comenq_domain::expired_records` chooses
 them: the numbered ones outside the newest `QueuePolicy::removal_records_kept`
 (4096). Markers whose identifier has a successful attempt in history are not
-offered, since dropping one would let an older URL resurface, so the count can
+eligible, since dropping one would let an older URL resurface, so the count can
 exceed the limit. Every pass, even one that could drop nothing, makes the next
 wait for 256 more markers, which bounds how often the markers and history are
 read. A pass takes no queue lock; it unlinks a marker only after reading it

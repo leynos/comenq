@@ -3,7 +3,23 @@
 use rstest::rstest;
 
 use super::support::seeded_entry;
-use crate::{ClaimToken, expired_records};
+use crate::{ClaimToken, RemovalCandidate, expired_records};
+
+fn candidates(
+    records: impl IntoIterator<Item = (Option<u64>, bool)>,
+) -> Vec<RemovalCandidate<usize>> {
+    records
+        .into_iter()
+        .enumerate()
+        .map(
+            |(record, (sequence, hides_earlier_post))| RemovalCandidate {
+                record,
+                sequence,
+                hides_earlier_post,
+            },
+        )
+        .collect()
+}
 
 #[rstest]
 #[case::by_number(vec![1, 2], 1, vec![0])]
@@ -15,8 +31,22 @@ fn records_outside_the_newest_expire(
     #[case] keep: usize,
     #[case] expired: Vec<usize>,
 ) {
-    let records = sequences.into_iter().enumerate().collect();
-    assert_eq!(expired_records(records, keep), expired);
+    let records = sequences
+        .into_iter()
+        .map(|sequence| (Some(sequence), false));
+    assert_eq!(expired_records(candidates(records), keep), expired);
+}
+
+/// The record in the middle is ineligible: it neither goes nor takes the one
+/// place, whichever side of the others it would sort.
+#[rstest]
+#[case::unnumbered((None, false))]
+#[case::hides_a_newer_number((Some(9), true))]
+#[case::hides_an_older_number((Some(0), true))]
+#[case::unnumbered_and_hiding((None, true))]
+fn an_ineligible_record_neither_expires_nor_takes_a_place(#[case] ineligible: (Option<u64>, bool)) {
+    let records = [(Some(1), false), ineligible, (Some(2), false)];
+    assert_eq!(expired_records(candidates(records), 1), vec![0]);
 }
 
 #[rstest]

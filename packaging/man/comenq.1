@@ -121,8 +121,8 @@ counts as completed.
 The command never changes the queue, takes no
 .B await
 waiter place and uses the client reply deadline of five seconds. The daemon
-keeps at least the 4096 most recent removals; an older one is reported as
-unknown. To poll, repeat only while the status is 1:
+keeps at least the 4096 most recent removals, and some older ones; an older
+one may be reported as unknown, if its record has been pruned. To poll, repeat only while the status is 1:
 .RS
 .PP
 .nf

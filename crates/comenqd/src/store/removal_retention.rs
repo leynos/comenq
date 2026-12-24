@@ -1,20 +1,21 @@
 //! Pruning removal records.
 //!
-//! Which records have expired is the domain's [`expired_records`]; this reads
-//! their numbers and unlinks them. A record that still hides an earlier post,
-//! has no number or cannot be parsed is never offered. A pass selects without the queue lock, then unlinks each
-//! record only if it is still the one selected.
+//! Which records may go is the domain's [`expired_records`]. This module
+//! gathers the facts it asks for and unlinks what it names. A pass selects
+//! without the queue lock, then unlinks each record only if it is still the
+//! one selected.
 
 use super::await_deletions::{AwaitDeletionRecord, remove_if_present};
 use super::{QueueStore, Result, history, is_valid_id};
 use crate::metrics::removals as metrics;
-use comenq_domain::expired_records;
+use comenq_domain::{RemovalCandidate, expired_records};
 use std::collections::HashSet;
 use std::fs;
 use std::io;
 
-/// Records allowed beyond the retained number before pruning runs, so that the
-/// history scan it needs happens once in this many removals.
+/// Records allowed beyond the retained number before pruning runs. It only
+/// limits how often the history scan happens, once in this many removals; which
+/// records may go is decided by [`expired_records`], not by this.
 const REMOVAL_RECORD_SLACK: usize = 256;
 
 /// One record a pass has chosen to drop, as it was when chosen.
@@ -88,11 +89,9 @@ impl QueueStore {
     /// Once more than `keep + slack` records exist, drop those the domain says
     /// have expired, and return how many; `None` if no pass was due.
     ///
-    /// A record whose identifier has a success in history is kept and takes no
-    /// place: dropping it would let an older URL be reported for a reused
-    /// identifier. After a pass, even one that could drop nothing, the next
-    /// waits for `slack` more records, so the history scan is not repeated on
-    /// every removal.
+    /// After a pass, even one that could drop nothing, the next waits for
+    /// `slack` more records, so the history scan is not repeated on every
+    /// removal.
     fn prune_pausing(
         &self,
         keep: usize,
@@ -129,18 +128,24 @@ impl QueueStore {
             return Ok(None);
         }
         let hiding = history::completed_ids(&self.history_path, &ids)?;
-        let mut numbered = Vec::new();
-        for id in ids.difference(&hiding) {
+        let mut candidates = Vec::with_capacity(ids.len());
+        for id in &ids {
+            // A read failure fails the pass rather than passing for a record
+            // without a number.
             let Some(bytes) = self.record_file(id)? else {
                 continue;
             };
-            if let Some(sequence) = sequence_of(&bytes) {
-                let id = id.clone();
-                numbered.push((Expired { id, bytes }, sequence));
-            }
+            candidates.push(RemovalCandidate {
+                sequence: sequence_of(&bytes),
+                hides_earlier_post: hiding.contains(id),
+                record: Expired {
+                    id: id.clone(),
+                    bytes,
+                },
+            });
         }
         Ok(Some(Selection {
-            expired: expired_records(numbered, keep),
+            expired: expired_records(candidates, keep),
             records: ids.len(),
         }))
     }

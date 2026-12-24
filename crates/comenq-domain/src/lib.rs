@@ -40,7 +40,7 @@ pub use model::{
 };
 pub use policy::{QueuePolicy, activity_anchor, derive_entry_id, project_schedule};
 pub use ports::{FlutterSampler, QueueRepository, WallClock};
-pub use retention::expired_records;
+pub use retention::{RemovalCandidate, expired_records};
 pub use service::{
     CommandOutcome, PutComment, QueryOutcome, QueueCommand, QueueQuery, QueueService,
     ReleaseOutcome,
