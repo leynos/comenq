@@ -30,17 +30,6 @@ pub const AWAIT_HEARTBEAT_SECS: u64 = 15;
 /// Client deadline between complete await frames.
 pub const AWAIT_IDLE_TIMEOUT_SECS: u64 = 45;
 
-/// Await error message for an identifier that is not queued and has no token.
-///
-/// The daemon cannot tell a removed entry from one that never existed, so
-/// clients treat this message as "not queued" rather than a failure.
-pub const AWAIT_ERROR_UNKNOWN_IDENTIFIER: &str = "unknown comment identifier";
-/// Await error message for a posted comment whose URL was never recorded.
-///
-/// Legacy history rows predate URL recording, so the comment was posted but
-/// its URL is unavailable.
-pub const AWAIT_ERROR_POSTED_WITHOUT_URL: &str = "posted comment has no recorded URL";
-
 /// One JSON line in an await stream; posted and error frames are terminal.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -97,6 +86,14 @@ pub enum Request {
         /// Eight hexadecimal characters printed by `put` and `list`.
         id: String,
     },
+    /// Report where one request stands, without waiting or changing the queue.
+    ///
+    /// Answered once with [`Response::Ok`] carrying a [`RequestState`]. A
+    /// daemon that predates this request replies with [`Response::Error`].
+    Status {
+        /// Eight hexadecimal characters printed by `put` and `list`.
+        id: String,
+    },
     /// Report past posting attempts in chronological order.
     Hist {
         /// Most recent records to return; `None` returns them all.
@@ -106,6 +103,26 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cursor: Option<HistoryCursor>,
     },
+}
+
+/// Where one request stands, as answered to [`Request::Status`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RequestState {
+    /// Still queued, including while being posted or awaiting a retry.
+    Queued {
+        /// Estimated seconds until the next posting attempt.
+        eta_seconds: u64,
+    },
+    /// GitHub accepted the comment.
+    Posted {
+        /// Full GitHub comment URL, absent in legacy history.
+        comment_url: Option<String>,
+    },
+    /// Removed from the queue without being posted.
+    Removed,
+    /// Neither queued nor recorded: never queued, or too old to tell.
+    Unknown,
 }
 
 /// Snapshot position for continuing a paged history response.
@@ -177,6 +194,9 @@ pub enum Response {
         /// Cursor for a following `hist` page, when more records remain.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next_cursor: Option<HistoryCursor>,
+        /// Where the request stands, returned by `status`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<RequestState>,
     },
     /// The request failed; `message` explains why.
     Error {
@@ -194,6 +214,7 @@ impl Response {
             entries: None,
             history: None,
             next_cursor: None,
+            status: None,
         }
     }
 
@@ -205,6 +226,7 @@ impl Response {
             entries: None,
             history: None,
             next_cursor: None,
+            status: None,
         }
     }
 
@@ -216,6 +238,7 @@ impl Response {
             entries: Some(entries),
             history: None,
             next_cursor: None,
+            status: None,
         }
     }
 
@@ -227,6 +250,27 @@ impl Response {
             entries: None,
             history: Some(history),
             next_cursor,
+            status: None,
+        }
+    }
+
+    /// Successful reply for `status`.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use comenq_lib::protocol::{RequestState, Response};
+    /// let reply = Response::status(RequestState::Removed);
+    /// assert!(matches!(reply, Response::Ok { status: Some(_), .. }));
+    /// ```
+    #[must_use]
+    pub fn status(status: RequestState) -> Self {
+        Self::Ok {
+            entry: None,
+            entries: None,
+            history: None,
+            next_cursor: None,
+            status: Some(status),
         }
     }
 

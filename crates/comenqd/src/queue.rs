@@ -346,6 +346,7 @@ mod tests;
 
 mod await_lookup;
 pub(crate) mod convert;
+mod status;
 pub use await_lookup::{AwaitError, AwaitOutcome, AwaitToken};
 mod store_access;
 use store_access::QueueState;

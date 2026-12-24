@@ -26,17 +26,23 @@ pub(crate) async fn dispatch_request_with_error_kind(
             Response::error("await requires a streaming connection"),
             Some("stream_required"),
         ),
-        Request::List => match queue.list().await {
-            Ok(schedule) => classify_encoded_response(
-                response_for_schedule(schedule),
-                "failed to encode list response",
-            ),
-            Err(error) => queue_error_response(&error),
-        },
+        Request::List => dispatch_list(queue).await,
         Request::Bump { id } => map_queue_response(queue.bump(&id).await),
         Request::Bust { id } => map_queue_response(queue.bust(&id).await),
         Request::Del { id } => map_queue_response(queue.del(&id).await),
         Request::Hist { limit, cursor } => dispatch_history(queue, limit, cursor).await,
+        Request::Status { id } => super::status::dispatch_status(queue, &id).await,
+    }
+}
+
+/// Answer with the pending entries in posting order.
+async fn dispatch_list(queue: &SharedQueue) -> (Response, Option<&'static str>) {
+    match queue.list().await {
+        Ok(schedule) => classify_encoded_response(
+            response_for_schedule(schedule),
+            "failed to encode list response",
+        ),
+        Err(error) => queue_error_response(&error),
     }
 }
 

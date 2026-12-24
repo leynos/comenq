@@ -1,8 +1,6 @@
 //! Exercise `isdone` exit codes through the production command-line binary.
 
-use comenq_lib::protocol::{
-    AWAIT_ERROR_POSTED_WITHOUT_URL, AWAIT_ERROR_UNKNOWN_IDENTIFIER, AwaitEvent, Request, Response,
-};
+use comenq_lib::protocol::{Request, RequestState, Response};
 use rstest::rstest;
 use std::error::Error;
 use std::path::Path;
@@ -14,18 +12,6 @@ use tokio::process::Command;
 
 const COMMENT_URL: &str = "https://github.com/o/r/issues/1#issuecomment-1";
 const ID: &str = "1a2b3c4d";
-
-fn frame(event: &AwaitEvent) -> Vec<u8> {
-    let mut bytes = serde_json::to_vec(event).expect("event serializes");
-    bytes.push(b'\n');
-    bytes
-}
-
-fn error_frame(message: &str) -> Vec<u8> {
-    frame(&AwaitEvent::Error {
-        message: message.into(),
-    })
-}
 
 async fn run_isdone(socket: &Path, id: &str) -> Result<Output, Box<dyn Error>> {
     Ok(Command::new(env!("CARGO_BIN_EXE_comenq"))
@@ -52,7 +38,7 @@ async fn isdone_against(reply: Vec<u8>) -> Result<Output, Box<dyn Error>> {
         stream.read_to_end(&mut request).await?;
         assert_eq!(
             serde_json::from_slice::<Request>(&request)?,
-            Request::Await { id: ID.into() }
+            Request::Status { id: ID.into() }
         );
         stream.write_all(&reply).await?;
         stream.shutdown().await?;
@@ -63,17 +49,21 @@ async fn isdone_against(reply: Vec<u8>) -> Result<Output, Box<dyn Error>> {
     Ok(output)
 }
 
+fn encoded(response: &Response) -> Vec<u8> {
+    serde_json::to_vec(response).expect("response serializes")
+}
+
+fn state(state: RequestState) -> Vec<u8> {
+    encoded(&Response::status(state))
+}
+
 #[rstest]
-#[case::posted(frame(&AwaitEvent::Posted { comment_url: COMMENT_URL.into() }), 0, "posted https://github.com/o/r/issues/1#issuecomment-1\n")]
-#[case::posted_without_url(error_frame(AWAIT_ERROR_POSTED_WITHOUT_URL), 0, "posted\n")]
-#[case::unknown(
-    error_frame(AWAIT_ERROR_UNKNOWN_IDENTIFIER),
-    0,
-    "not queued: removed or unknown identifier\n"
-)]
-#[case::queued(frame(&AwaitEvent::Waiting { eta_seconds: 90 }), 1, "queued (1m 30s remaining)\n")]
+#[case::posted(state(RequestState::Posted { comment_url: Some(COMMENT_URL.into()) }), 0, "posted https://github.com/o/r/issues/1#issuecomment-1\n")]
+#[case::posted_without_url(state(RequestState::Posted { comment_url: None }), 0, "posted\n")]
+#[case::removed(state(RequestState::Removed), 0, "removed\n")]
+#[case::queued(state(RequestState::Queued { eta_seconds: 90 }), 1, "queued (1m 30s remaining)\n")]
 #[tokio::test]
-async fn reports_ended_and_queued_requests_on_stdout(
+async fn reports_completed_and_queued_requests_on_stdout(
     #[case] reply: Vec<u8>,
     #[case] code: i32,
     #[case] stdout: &str,
@@ -87,16 +77,17 @@ async fn reports_ended_and_queued_requests_on_stdout(
 }
 
 #[rstest]
-#[case::capacity(
-    error_frame("too many concurrent await requests"),
-    "daemon refused the request: too many concurrent await requests\n"
+#[case::unknown(state(RequestState::Unknown), "unknown identifier:")]
+#[case::old_daemon(
+    encoded(&Response::error("invalid request: unknown variant `status`, expected one of `put`")),
+    "comenqd is too old for isdone; update the daemon"
 )]
-#[case::shutdown(
-    error_frame("daemon is shutting down"),
-    "daemon refused the request: daemon is shutting down\n"
+#[case::refused(
+    encoded(&Response::error("await lookup failed (io)")),
+    "daemon refused the request: await lookup failed (io)\n"
 )]
-#[case::empty(Vec::new(), "daemon closed the connection without a reply")]
-#[case::old_daemon(serde_json::to_vec(&Response::error("unknown variant `await`")).expect("encodes"), "daemon rejected the await request: unknown variant `await`")]
+#[case::wrong_shape(encoded(&Response::ok()), "unexpected reply from daemon")]
+#[case::empty(Vec::new(), "failed to encode or decode a daemon message")]
 #[tokio::test]
 async fn undetermined_answers_exit_two_with_a_stderr_message(
     #[case] reply: Vec<u8>,
@@ -106,7 +97,35 @@ async fn undetermined_answers_exit_two_with_a_stderr_message(
 
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8(output.stderr)?.starts_with(stderr_prefix));
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(stderr.starts_with(stderr_prefix), "{stderr}");
+    Ok(())
+}
+
+/// A runtime that cannot start must not read as "still queued".
+///
+/// Tokio panics when asked for no workers, and returns an error when it cannot
+/// open its I/O driver for want of file descriptors.
+#[rstest]
+#[tokio::test]
+async fn a_runtime_that_cannot_start_keeps_the_commands_error_status(
+    #[values("export TOKIO_WORKER_THREADS=0", "ulimit -n 4")] sabotage: &str,
+    #[values(("isdone 1a2b3c4d", 2), ("list", 1))] expected: (&str, i32),
+) -> Result<(), Box<dyn Error>> {
+    let (arguments, code) = expected;
+    let script = format!("{sabotage}; exec \"$0\" {arguments}");
+    let output = Command::new("sh")
+        .args(["-c", &script, env!("CARGO_BIN_EXE_comenq")])
+        .env("RUST_LOG", "off")
+        .output()
+        .await?;
+
+    assert_eq!(output.status.code(), Some(code));
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(
+        stderr.contains("Tokio runtime") || stderr.contains("TOKIO_WORKER_THREADS"),
+        "{stderr}"
+    );
     Ok(())
 }
 

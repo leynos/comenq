@@ -1,0 +1,171 @@
+//! One-shot status answers through the real connection handler.
+
+use crate::config::Config;
+use crate::listener::{connection::handle_client_with_control, protocol::dispatch_request};
+use crate::queue::SharedQueue;
+use comenq_lib::{
+    CommentRequest,
+    protocol::{AwaitEvent, Request, RequestState, Response},
+};
+use rstest::rstest;
+use std::sync::Arc;
+use tempfile::TempDir;
+use test_support::temp_config;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::sync::{Semaphore, watch};
+
+const URL: &str = "https://github.com/o/r/issues/1#issuecomment-1";
+
+fn open(dir: &TempDir) -> anyhow::Result<Arc<SharedQueue>> {
+    let config = Config::from(temp_config(dir).with_cooldown(0));
+    Ok(SharedQueue::open(Arc::new(config))?)
+}
+
+async fn put(queue: &SharedQueue, body: &str) -> anyhow::Result<String> {
+    let request = CommentRequest {
+        owner: "o".into(),
+        repo: "r".into(),
+        pr_number: 1,
+        body: body.into(),
+    };
+    let put = Request::Put {
+        request,
+        immediate: true,
+    };
+    match dispatch_request(queue, put).await {
+        Response::Ok {
+            entry: Some(entry), ..
+        } => Ok(entry.id),
+        other => anyhow::bail!("put failed: {other:?}"),
+    }
+}
+
+/// Send one request and half-close, as the client does.
+async fn send(
+    queue: Arc<SharedQueue>,
+    request: Request,
+    permits: Arc<Semaphore>,
+    shutdown: watch::Receiver<()>,
+) -> anyhow::Result<BufReader<UnixStream>> {
+    let (mut client, server) = UnixStream::pair()?;
+    tokio::spawn(handle_client_with_control(server, queue, shutdown, permits));
+    client.write_all(&serde_json::to_vec(&request)?).await?;
+    client.shutdown().await?;
+    Ok(BufReader::new(client))
+}
+
+/// Ask over a socket, with no waiter permit to be had.
+async fn ask(queue: &Arc<SharedQueue>, id: &str) -> anyhow::Result<Response> {
+    let (_shutdown, rx) = watch::channel(());
+    let request = Request::Status { id: id.into() };
+    let mut client = send(queue.clone(), request, Arc::new(Semaphore::new(0)), rx).await?;
+    let mut reply = Vec::new();
+    client.read_to_end(&mut reply).await?;
+    Ok(serde_json::from_slice(&reply)?)
+}
+
+async fn post_next(queue: &SharedQueue) -> anyhow::Result<()> {
+    let Some((entry, _)) = queue.next_due().await? else {
+        anyhow::bail!("nothing due");
+    };
+    queue.complete(&entry, "hash", URL).await?;
+    Ok(())
+}
+
+fn posted() -> RequestState {
+    RequestState::Posted {
+        comment_url: Some(URL.into()),
+    }
+}
+
+#[tokio::test]
+async fn tells_queued_posted_removed_and_unknown_apart_across_a_restart() {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let sent = put(&queue, "sent").await.expect("put");
+    assert_eq!(
+        ask(&queue, &sent).await.expect("ask"),
+        Response::status(RequestState::Queued { eta_seconds: 0 })
+    );
+    post_next(&queue).await.expect("post");
+    let removed = put(&queue, "removed").await.expect("put");
+    queue.del(&removed).await.expect("del");
+
+    for queue in [queue.clone(), open(&dir).expect("reopened")] {
+        for (id, state) in [
+            (sent.as_str(), posted()),
+            (removed.as_str(), RequestState::Removed),
+            ("deadbeef", RequestState::Unknown),
+        ] {
+            assert_eq!(
+                ask(&queue, id).await.expect("ask"),
+                Response::status(state),
+                "{id}"
+            );
+        }
+    }
+}
+
+#[rstest]
+#[case::malformed("../badid")]
+#[case::short("abc")]
+#[tokio::test]
+async fn a_malformed_identifier_is_refused(#[case] id: &str) {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let reply = ask(&queue, id).await.expect("ask");
+    assert!(
+        matches!(reply, Response::Error { ref message } if message.contains("hexadecimal")),
+        "{reply:?}"
+    );
+}
+
+#[tokio::test]
+async fn rapid_polls_leave_waiters_their_places() {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let id = put(&queue, "wanted").await.expect("put");
+    let permits = Arc::new(Semaphore::new(2));
+    let (_shutdown, rx) = watch::channel(());
+    let mut waiters = Vec::new();
+    for _ in 0..2 {
+        let request = Request::Await { id: id.clone() };
+        let mut waiter = send(queue.clone(), request, permits.clone(), rx.clone())
+            .await
+            .expect("await");
+        let mut line = String::new();
+        waiter.read_line(&mut line).await.expect("first frame");
+        waiters.push(waiter);
+    }
+
+    for _ in 0..200 {
+        let request = Request::Status { id: id.clone() };
+        let mut poll = send(queue.clone(), request, permits.clone(), rx.clone())
+            .await
+            .expect("poll");
+        let mut reply = Vec::new();
+        poll.read_to_end(&mut reply).await.expect("reply");
+        assert!(matches!(
+            serde_json::from_slice(&reply).expect("response"),
+            Response::Ok {
+                status: Some(RequestState::Queued { .. }),
+                ..
+            }
+        ));
+        assert_eq!(permits.available_permits(), 0);
+    }
+
+    post_next(&queue).await.expect("post");
+    for mut waiter in waiters {
+        let mut frames = String::new();
+        waiter.read_to_string(&mut frames).await.expect("frames");
+        let last = frames.lines().last().expect("terminal frame");
+        assert_eq!(
+            serde_json::from_str::<AwaitEvent>(last).expect("event"),
+            AwaitEvent::Posted {
+                comment_url: URL.into()
+            }
+        );
+    }
+}

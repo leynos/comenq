@@ -21,6 +21,7 @@ mod await_handler;
 mod connection;
 pub use connection::{CLIENT_READ_TIMEOUT_SECS, CLIENT_WRITE_TIMEOUT_SECS, handle_client};
 pub(crate) mod protocol;
+mod status;
 #[cfg(test)]
 pub(crate) use protocol::dispatch_request;
 

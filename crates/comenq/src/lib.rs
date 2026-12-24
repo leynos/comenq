@@ -174,11 +174,11 @@ pub enum Command {
         #[arg(value_parser = parse_await_id)]
         id: String,
     },
-    /// Report once, without waiting, whether a request has left the queue.
+    /// Report once, without waiting, whether a request has completed.
     ///
-    /// Exit status 0 means it is no longer queued (posted, removed or
-    /// unknown), 1 means it is still queued and 2 means the answer could not
-    /// be determined. Intended for polling and automation predicates.
+    /// Exit status 0 means it completed (posted or removed), 1 that it is
+    /// still queued and 2 that the answer cannot be determined, including an
+    /// unknown identifier. Intended for polling and automation predicates.
     Isdone {
         /// Eight hexadecimal characters printed by `put` and `list`.
         #[arg(value_parser = parse_await_id)]
@@ -243,7 +243,8 @@ impl Command {
                 immediate: *now,
             },
             Self::List => Request::List,
-            Self::Await { id } | Self::Isdone { id } => Request::Await { id: id.clone() },
+            Self::Await { id } => Request::Await { id: id.clone() },
+            Self::Isdone { id } => Request::Status { id: id.clone() },
             Self::Bump { id } => Request::Bump { id: id.clone() },
             Self::Bust { id } => Request::Bust { id: id.clone() },
             Self::Del { id } => Request::Del { id: id.clone() },

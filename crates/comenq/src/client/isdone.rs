@@ -1,19 +1,18 @@
-//! One-shot `isdone` query: has a queued comment request finished?
+//! One-shot `isdone` query: has a queued comment request completed?
 //!
-//! The command sends the ordinary `await` request, reads only the first frame
-//! and disconnects. The daemon notices the departed client on its next bounded
-//! write, so the queue is never changed. The outcome distinguishes "done",
-//! "still queued" and (through [`ClientError`]) "could not tell", which the
-//! binary maps to exit codes 0, 1 and 2.
+//! The command sends one `status` request, which the daemon answers and closes
+//! without occupying an `await` place or changing the queue. The result
+//! distinguishes "completed", "still queued" and (through [`ClientError`])
+//! "could not tell", which the binary maps to exit statuses 0, 1 and 2.
 
-use super::await_stream::{open_await_stream, read_first_event};
-use super::{ClientError, write_line};
+use super::{ClientError, transact, write_line};
 use crate::output::{render_remaining, terminal_safe};
-use comenq_lib::protocol::{
-    AWAIT_ERROR_POSTED_WITHOUT_URL, AWAIT_ERROR_UNKNOWN_IDENTIFIER, AwaitEvent,
-};
+use comenq_lib::protocol::{Request, RequestState, Response};
 use std::io::Write;
 use std::path::PathBuf;
+
+/// How a daemon that predates `status` rejects it.
+const UNSUPPORTED_STATUS: &str = "invalid request: unknown variant `status`";
 
 /// Result of a command that completed without a transport or daemon error.
 ///
@@ -21,7 +20,7 @@ use std::path::PathBuf;
 /// `isdone` reports [`CommandOutcome::StillQueued`] while the request waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandOutcome {
-    /// The command did what was asked; for `isdone`, the request is no longer queued.
+    /// The command did what was asked; for `isdone`, the request completed.
     Finished,
     /// `isdone` only: the request is still queued.
     StillQueued,
@@ -46,66 +45,47 @@ impl CommandOutcome {
     }
 }
 
-/// How an `isdone` query found the request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum IsdoneStatus {
-    /// Posted; the URL is absent for legacy history without a recorded URL.
-    Posted { comment_url: Option<String> },
-    /// Neither queued nor posted: removed, or never existed.
-    NotQueued,
-    /// Still queued, with its estimated seconds to the next attempt.
-    Queued { eta_seconds: u64 },
-}
-
-impl IsdoneStatus {
-    /// Interpret the first await frame.
-    ///
-    /// Only the two daemon messages that describe a request that has left the
-    /// queue are terminal outcomes; every other daemon error means the state
-    /// could not be determined and is returned as [`ClientError::Daemon`].
-    pub(super) fn from_event(event: AwaitEvent) -> Result<Self, ClientError> {
-        match event {
-            AwaitEvent::Waiting { eta_seconds } => Ok(Self::Queued { eta_seconds }),
-            AwaitEvent::Posted { comment_url } => Ok(Self::Posted {
-                comment_url: Some(comment_url),
-            }),
-            AwaitEvent::Error { message } if message == AWAIT_ERROR_POSTED_WITHOUT_URL => {
-                Ok(Self::Posted { comment_url: None })
-            }
-            AwaitEvent::Error { message } if message == AWAIT_ERROR_UNKNOWN_IDENTIFIER => {
-                Ok(Self::NotQueued)
-            }
-            AwaitEvent::Error { message } => Err(ClientError::Daemon(message)),
-        }
-    }
-
-    /// The single stdout line describing this status.
-    pub(super) fn render(&self) -> String {
-        match self {
-            Self::Posted {
-                comment_url: Some(url),
-            } => format!("posted {}", terminal_safe(url)),
-            Self::Posted { comment_url: None } => "posted".to_owned(),
-            Self::NotQueued => "not queued: removed or unknown identifier".to_owned(),
-            Self::Queued { eta_seconds } => {
-                format!("queued ({})", render_remaining(*eta_seconds))
-            }
-        }
-    }
-
-    /// The command outcome this status maps to.
-    pub(super) const fn outcome(&self) -> CommandOutcome {
-        match self {
-            Self::Queued { .. } => CommandOutcome::StillQueued,
-            Self::Posted { .. } | Self::NotQueued => CommandOutcome::Finished,
-        }
-    }
-}
-
-/// Ask the daemon once whether `id` is still queued and print the answer.
+/// The single stdout line describing `state`, and the outcome it maps to.
 ///
-/// Reads one frame within the client reply deadline, then disconnects without
-/// changing the queue.
+/// An unknown identifier is neither: it is reported as an error.
+pub(super) fn report(state: RequestState) -> Result<(String, CommandOutcome), ClientError> {
+    Ok(match state {
+        RequestState::Posted {
+            comment_url: Some(url),
+        } => (
+            format!("posted {}", terminal_safe(&url)),
+            CommandOutcome::Finished,
+        ),
+        RequestState::Posted { comment_url: None } => {
+            ("posted".to_owned(), CommandOutcome::Finished)
+        }
+        RequestState::Removed => ("removed".to_owned(), CommandOutcome::Finished),
+        RequestState::Queued { eta_seconds } => (
+            format!("queued ({})", render_remaining(eta_seconds)),
+            CommandOutcome::StillQueued,
+        ),
+        RequestState::Unknown => return Err(ClientError::UnknownRequest),
+    })
+}
+
+/// Read the request's state out of the daemon's reply.
+fn state_from(response: Response) -> Result<RequestState, ClientError> {
+    match response {
+        Response::Ok {
+            status: Some(state),
+            ..
+        } => Ok(state),
+        Response::Error { message } if message.starts_with(UNSUPPORTED_STATUS) => {
+            Err(ClientError::DaemonOutdated)
+        }
+        Response::Error { message } => Err(ClientError::Daemon(message)),
+        Response::Ok { .. } => Err(ClientError::UnexpectedResponse),
+    }
+}
+
+/// Ask the daemon once where `id` stands and print the answer.
+///
+/// Nothing is printed when the answer cannot be determined.
 ///
 /// # Examples
 ///
@@ -125,9 +105,8 @@ pub async fn isdone_with_writer(
     id: &str,
     stdout: &mut impl Write,
 ) -> Result<CommandOutcome, ClientError> {
-    let mut reader = open_await_stream(candidates, id).await?;
-    let status = IsdoneStatus::from_event(read_first_event(&mut reader).await?)?;
-    drop(reader);
-    let _ = write_line(stdout, &status.render())?;
-    Ok(status.outcome())
+    let request = Request::Status { id: id.to_owned() };
+    let (line, outcome) = report(state_from(transact(candidates, &request).await?)?)?;
+    let _ = write_line(stdout, &line)?;
+    Ok(outcome)
 }

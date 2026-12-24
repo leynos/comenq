@@ -70,7 +70,8 @@ fn expected_labels(identifier: &str) -> Vec<&'static str> {
     match identifier {
         "queue-comment" => vec!["put", "put"],
         "queue-management" => vec!["list", "bump", "bust", "del"],
-        "await" | "await-capture" | "isdone" | "isdone-poll" => vec!["await"],
+        "await" | "await-capture" => vec!["await"],
+        "isdone" | "isdone-poll" => vec!["status"],
         "hist" => vec!["hist", "hist", "hist"],
         _ => panic!("no expected requests for example '{identifier}'"),
     }
@@ -86,6 +87,7 @@ fn request_label(request: &Request) -> &'static str {
         Request::Del { .. } => "del",
         Request::Await { .. } => "await",
         Request::Hist { .. } => "hist",
+        Request::Status { .. } => "status",
     }
 }
 

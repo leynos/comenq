@@ -57,6 +57,7 @@ fn protocol_operation_label(operation: Option<&'static str>) -> &'static str {
         Some("del") => "del",
         Some("hist") => "hist",
         Some("await") => "await",
+        Some("status") => "status",
         _ => "unknown",
     }
 }
@@ -77,6 +78,7 @@ fn queue_store_operation_label(operation: &'static str) -> &'static str {
         | "next_due"
         | "complete"
         | "resolve_await" => operation,
+        "request_state" => "status",
         "claim_next_due" => "claim",
         "release_claim" => "release",
         "recover_worker_state" => "recover",

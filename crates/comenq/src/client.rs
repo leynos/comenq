@@ -231,6 +231,7 @@ async fn run_history_pages(
                 entries: None,
                 history: Some(history),
                 next_cursor,
+                status: None,
             } => (history, next_cursor),
             _ => return Err(ClientError::UnexpectedResponse),
         };
