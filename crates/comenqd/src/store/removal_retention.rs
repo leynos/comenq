@@ -1,7 +1,7 @@
 //! Which removal records are kept, and pruning the rest.
 //!
-//! The newest records are kept, plus any that still hide an earlier post. A
-//! pass selects what has expired without the queue lock, then unlinks each
+//! The newest records are kept, plus any that still hide an earlier post.
+//! Records tied on time with the oldest one kept are kept too. A pass selects what has expired without the queue lock, then unlinks each
 //! record only if it is still the one selected.
 
 use super::await_deletions::{AwaitDeletionRecord, remove_if_present};
@@ -66,12 +66,14 @@ impl QueueStore {
         }
     }
 
-    /// Once more than `keep + slack` records exist, keep the newest `keep`
-    /// besides any whose identifier has a success in history.
+    /// Once more than `keep + slack` records exist, keep the newest `keep`,
+    /// any tied with the oldest of those, and any whose identifier has a
+    /// success in history.
     ///
     /// Dropping such a record would let an older URL be reported for a reused
-    /// identifier. After a pass, the next waits for `slack` more records, so
-    /// the history scan is not repeated on every removal.
+    /// identifier. After a pass, even one that could drop nothing, the next
+    /// waits for `slack` more records, so the history scan is not repeated on
+    /// every removal.
     pub(super) fn prune_await_deletions(&self, keep: usize, slack: usize) -> Result<()> {
         // A pass already running will serve this caller too.
         let Ok(mut floor) = self.prune_floor.try_lock() else {
@@ -101,10 +103,17 @@ impl QueueStore {
             .difference(&hiding)
             .filter_map(|id| Some((id, self.record_file(id)?)))
             .collect();
-        dated.sort_by_cached_key(|(id, file)| std::cmp::Reverse((file.age_key(), (*id).clone())));
+        dated.sort_by_cached_key(|(_, file)| std::cmp::Reverse(file.age_key()));
+        let oldest_kept = keep
+            .checked_sub(1)
+            .and_then(|last| dated.get(last))
+            .map(|(_, file)| file.age_key());
+        // Nothing orders records with equal times, so keep every one tied with
+        // the last that has a place.
         let expired = dated
             .into_iter()
             .skip(keep)
+            .skip_while(|(_, file)| Some(file.age_key()) == oldest_kept)
             .map(|(id, contents)| Expired {
                 id: id.clone(),
                 contents,

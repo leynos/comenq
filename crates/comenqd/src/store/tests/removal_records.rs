@@ -142,7 +142,10 @@ fn opening_the_queue_prunes_an_overfull_record_directory() {
     fs::create_dir_all(&records).expect("record directory");
     let count = 4_096 + 256 + 1;
     for number in 0..count {
-        fs::write(records.join(identifier(number)), b"{}").expect("record");
+        let path = records.join(identifier(number));
+        fs::write(&path, b"{}").expect("record");
+        // Ties are all kept, so give each record its own time.
+        set_modified(&path, 1_000 + number as u64, 0);
     }
 
     SharedQueue::open(Arc::new(config)).expect("open");
@@ -193,4 +196,47 @@ fn records_removed_in_the_same_second_are_ordered_by_file_time() {
     store.prune_await_deletions(2, 0).expect("prune");
 
     assert_eq!(kept(&store, 3), vec![0, 2]);
+}
+
+fn write_tied(dir: &TempDir, numbers: std::ops::Range<usize>, seconds: u64) {
+    for number in numbers {
+        let path = record_path(dir, &identifier(number));
+        let record = format!(r#"{{"incarnation":"gone","removed_at":{seconds}}}"#);
+        fs::write(&path, record).expect("write record");
+        set_modified(&path, seconds, 0);
+    }
+}
+
+/// Nothing says which of two identical times came first, so dropping either
+/// could drop the newer: here, the one with the lower identifier.
+#[rstest]
+fn records_tied_with_the_last_one_kept_are_all_kept() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = open_store(&dir);
+    write_tied(&dir, 1..2, 1_000);
+    // Removed after record 1, within the file system's time resolution.
+    write_tied(&dir, 0..1, 1_000);
+    write_tied(&dir, 2..3, 999);
+
+    store.prune_await_deletions(1, 0).expect("prune");
+
+    assert_eq!(kept(&store, 3), vec![0, 1]);
+}
+
+/// A pass that can drop nothing still waits for `slack` more records before
+/// reading them and the history again.
+#[rstest]
+fn a_pass_over_tied_records_is_not_repeated_on_every_removal() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = open_store(&dir);
+    write_tied(&dir, 0..6, 1_000);
+    store.prune_await_deletions(3, 2).expect("tied pass");
+
+    write_tied(&dir, 6..7, 1);
+    store.prune_await_deletions(3, 2).expect("too soon");
+    assert_eq!(kept(&store, 7).len(), 7);
+
+    write_tied(&dir, 7..9, 1);
+    store.prune_await_deletions(3, 2).expect("due again");
+    assert_eq!(kept(&store, 9), vec![0, 1, 2, 3, 4, 5]);
 }

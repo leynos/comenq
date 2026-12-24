@@ -66,8 +66,18 @@ fn expected(records: &[(String, Generated)], keep: usize, slack: usize) -> BTree
         .iter()
         .filter(|(_, record)| !record.posted)
         .collect();
-    plain.sort_by_key(|(id, record)| (record.removed_at, record.modified, id.clone()));
-    let newest = plain.iter().rev().take(keep).map(|(id, _)| id.clone());
+    let age = |record: &Generated| (record.removed_at, record.modified);
+    plain.sort_by_key(|(_, record)| std::cmp::Reverse(age(record)));
+    // Everything no older than the last record with a place, ties included.
+    let oldest_kept = keep
+        .min(plain.len())
+        .checked_sub(1)
+        .and_then(|last| plain.get(last))
+        .map(|(_, record)| age(record));
+    let newest = plain
+        .iter()
+        .filter(|(_, record)| oldest_kept.is_some_and(|oldest| age(record) >= oldest))
+        .map(|(id, _)| id.clone());
     let hiding = records.iter().filter(|(_, record)| record.posted);
     newest.chain(hiding.map(|(id, _)| id.clone())).collect()
 }
