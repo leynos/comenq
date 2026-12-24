@@ -4,8 +4,8 @@
 //! comment text. It keeps a deleted identifier lifetime from exposing an older
 //! URL, and tells `status` that the request was removed rather than never
 //! queued. Each is numbered in the order of removal; records from earlier
-//! releases have no number. Only the newest are kept, plus any that still hide
-//! an earlier post.
+//! releases have no number and are kept. Of the numbered ones only the newest
+//! are kept, plus any that still hide an earlier post.
 
 use super::{QueueStore, Result, StoreError, StoredEntry, is_valid_id};
 use serde::{Deserialize, Serialize};
@@ -106,17 +106,22 @@ impl QueueStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Carry on numbering above every record on disk. An unreadable record has
-    /// no number to carry on from.
+    /// Carry on numbering above every record on disk, failing if one cannot be
+    /// read. One that cannot be parsed is kept and reported instead, so that a
+    /// corrupt file does not stop the daemon: it is never compared by number,
+    /// so passing over whatever number it had is safe.
     pub(super) fn resume_record_sequence(&self) -> Result<()> {
-        let highest = self
-            .removal_record_ids()?
-            .iter()
-            .filter_map(|id| fs::read(self.await_deletion_path(id).ok()?).ok())
-            .filter_map(|bytes| serde_json::from_slice::<AwaitDeletionRecord>(&bytes).ok())
-            .filter_map(|record| record.sequence)
-            .max();
-        *self.lock_records() = highest.unwrap_or(0);
+        let mut highest = 0;
+        for id in self.removal_record_ids()? {
+            let Some(bytes) = self.record_file(&id)? else {
+                continue;
+            };
+            match serde_json::from_slice::<AwaitDeletionRecord>(&bytes) {
+                Ok(record) => highest = highest.max(record.sequence.unwrap_or(0)),
+                Err(_) => tracing::warn!(%id, "Keeping an unparsable removal record"),
+            }
+        }
+        *self.lock_records() = highest;
         Ok(())
     }
 
@@ -146,7 +151,7 @@ impl QueueStore {
             sequence: Some(*last),
             removed_at: Some(removed_at),
             attempt: entry.claim_token.clone(),
-            unconfirmed: entry.unconfirmed,
+            unconfirmed: entry.may_have_posted(),
         };
         self.write_record(&last, &entry.id, &record)
     }

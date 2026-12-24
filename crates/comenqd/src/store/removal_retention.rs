@@ -1,18 +1,17 @@
 //! Pruning removal records.
 //!
 //! Which records have expired is the domain's [`expired_records`]; this reads
-//! their ages and unlinks them. A record that still hides an earlier post is
-//! never offered. A pass selects without the queue lock, then unlinks each
+//! their numbers and unlinks them. A record that still hides an earlier post,
+//! has no number or cannot be parsed is never offered. A pass selects without the queue lock, then unlinks each
 //! record only if it is still the one selected.
 
 use super::await_deletions::{AwaitDeletionRecord, remove_if_present};
 use super::{QueueStore, Result, history, is_valid_id};
 use crate::metrics::removals as metrics;
-use comenq_domain::{RecordAge, expired_records};
+use comenq_domain::expired_records;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Records allowed beyond the retained number before pruning runs, so that the
 /// history scan it needs happens once in this many removals.
@@ -25,20 +24,11 @@ pub(super) struct Expired {
     bytes: Vec<u8>,
 }
 
-/// An unreadable record has no number, so it is never taken for the newest.
-fn record_age(bytes: &[u8], modified: SystemTime) -> RecordAge {
-    let record = serde_json::from_slice::<AwaitDeletionRecord>(bytes).ok();
-    if let Some(sequence) = record.as_ref().and_then(|record| record.sequence) {
-        return RecordAge::Numbered(sequence);
-    }
-    let seconds = record
-        .and_then(|record| record.removed_at)
-        .unwrap_or_else(|| {
-            modified
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_secs())
-        });
-    RecordAge::Unnumbered { seconds, modified }
+/// The number of a record that has one and can be parsed.
+fn sequence_of(bytes: &[u8]) -> Option<u64> {
+    serde_json::from_slice::<AwaitDeletionRecord>(bytes)
+        .ok()?
+        .sequence
 }
 
 /// The outcome of choosing what to drop.
@@ -54,7 +44,13 @@ impl QueueStore {
     ///
     /// Safe to run without the queue lock, so that `del` need not wait for it.
     pub(crate) fn prune_removal_records(&self, keep: usize) {
-        match self.prune_await_deletions(keep, REMOVAL_RECORD_SLACK) {
+        self.prune_removal_records_pausing(keep, || {});
+    }
+
+    /// As [`prune_removal_records`](Self::prune_removal_records), running
+    /// `pause` between selection and unlinking so a test can act inside a pass.
+    pub(super) fn prune_removal_records_pausing(&self, keep: usize, pause: impl FnOnce()) {
+        match self.prune_pausing(keep, REMOVAL_RECORD_SLACK, pause) {
             Ok(None) => {}
             Ok(Some(0)) => metrics::record_prune_pass("unchanged"),
             Ok(Some(_)) => metrics::record_prune_pass("removed"),
@@ -66,6 +62,27 @@ impl QueueStore {
                 );
             }
         }
+        self.publish_removal_record_count();
+    }
+
+    /// Set the record gauge from the directory, as every caller of a prune does
+    /// last, whether or not it ran a pass. Records are created and unlinked
+    /// under the record lock, so the last to publish is right.
+    fn publish_removal_record_count(&self) {
+        let _held = self.lock_records();
+        match self.removal_record_ids() {
+            Ok(ids) => metrics::record_removal_records(ids.len()),
+            Err(error) => tracing::warn!(
+                error_kind = error.category(),
+                "Failed to count removal records"
+            ),
+        }
+    }
+
+    /// [`prune_pausing`](Self::prune_pausing) with no pause and a chosen slack.
+    #[cfg(test)]
+    pub(super) fn prune_await_deletions(&self, keep: usize, slack: usize) -> Result<Option<usize>> {
+        self.prune_pausing(keep, slack, || {})
     }
 
     /// Once more than `keep + slack` records exist, drop those the domain says
@@ -76,7 +93,12 @@ impl QueueStore {
     /// identifier. After a pass, even one that could drop nothing, the next
     /// waits for `slack` more records, so the history scan is not repeated on
     /// every removal.
-    pub(super) fn prune_await_deletions(&self, keep: usize, slack: usize) -> Result<Option<usize>> {
+    fn prune_pausing(
+        &self,
+        keep: usize,
+        slack: usize,
+        pause: impl FnOnce(),
+    ) -> Result<Option<usize>> {
         // A pass already running will serve this caller too.
         let Ok(mut floor) = self.prune_floor.try_lock() else {
             return Ok(None);
@@ -86,6 +108,7 @@ impl QueueStore {
             return Ok(None);
         };
         let records = selection.records;
+        pause();
         let remaining = self.remove_expired(selection)?;
         *floor = remaining.saturating_add(slack);
         let removed = records.saturating_sub(remaining);
@@ -102,27 +125,22 @@ impl QueueStore {
         threshold: usize,
     ) -> Result<Option<Selection>> {
         let ids = self.removal_record_ids()?;
-        metrics::record_removal_records(ids.len());
         if ids.len() <= threshold {
             return Ok(None);
         }
         let hiding = history::completed_ids(&self.history_path, &ids)?;
-        let dated = ids
-            .difference(&hiding)
-            .filter_map(|id| {
-                let (bytes, modified) = self.record_file(id)?;
-                let age = record_age(&bytes, modified);
-                Some((
-                    Expired {
-                        id: id.clone(),
-                        bytes,
-                    },
-                    age,
-                ))
-            })
-            .collect();
+        let mut numbered = Vec::new();
+        for id in ids.difference(&hiding) {
+            let Some(bytes) = self.record_file(id)? else {
+                continue;
+            };
+            if let Some(sequence) = sequence_of(&bytes) {
+                let id = id.clone();
+                numbered.push((Expired { id, bytes }, sequence));
+            }
+        }
         Ok(Some(Selection {
-            expired: expired_records(dated, keep),
+            expired: expired_records(numbered, keep),
             records: ids.len(),
         }))
     }
@@ -135,14 +153,13 @@ impl QueueStore {
         let mut remaining = selection.records;
         for expired in selection.expired {
             let _held = self.lock_records();
-            let current = self.record_file(&expired.id).map(|(bytes, _)| bytes);
+            let current = self.record_file(&expired.id)?;
             if current.as_ref() == Some(&expired.bytes) {
                 remove_if_present(&self.await_deletion_path(&expired.id)?)?;
                 remaining -= 1;
             }
         }
         fs::File::open(&self.await_deletions_dir)?.sync_all()?;
-        metrics::record_removal_records(remaining);
         Ok(remaining)
     }
 
@@ -158,10 +175,12 @@ impl QueueStore {
             .collect())
     }
 
-    /// The bytes and file time of `id`'s record, or `None` if it has gone.
-    fn record_file(&self, id: &str) -> Option<(Vec<u8>, SystemTime)> {
-        let path = self.await_deletion_path(id).ok()?;
-        let modified = fs::metadata(&path).ok()?.modified().ok()?;
-        Some((fs::read(&path).ok()?, modified))
+    /// The bytes of `id`'s record, or `None` if it has gone.
+    pub(super) fn record_file(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        match fs::read(self.await_deletion_path(id)?) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 }

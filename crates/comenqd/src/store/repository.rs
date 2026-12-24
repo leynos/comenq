@@ -40,7 +40,7 @@ impl QueueRepository for QueueStore {
             enqueued_at: entry.enqueued_at,
             not_before: entry.not_before,
             claim_token: None,
-            unconfirmed: false,
+            unconfirmed: Some(false),
             request: request_from_comment(&entry.comment),
         };
         self.write_entry(&stored)?;

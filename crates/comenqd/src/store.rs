@@ -53,10 +53,11 @@ pub struct StoredEntry {
     /// Claim token while a worker is posting this entry.
     #[serde(default)]
     pub claim_token: Option<String>,
-    /// Whether an earlier attempt may have created the comment. Daemons that
-    /// predate the field ignore it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unconfirmed: bool,
+    /// Whether an earlier attempt may have created the comment. Every entry
+    /// written now says; `None` means an earlier daemon wrote it last, so its
+    /// attempts are unknown. Such daemons ignore the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unconfirmed: Option<bool>,
     /// The comment to post.
     pub request: CommentRequest,
 }
@@ -148,6 +149,14 @@ impl StoreError {
         )
     }
 }
+
+impl StoredEntry {
+    /// Whether the comment may already exist: unknown counts as yes.
+    pub(crate) fn may_have_posted(&self) -> bool {
+        self.unconfirmed.unwrap_or(true)
+    }
+}
+
 /// Result alias for store operations.
 pub type Result<T> = std::result::Result<T, StoreError>;
 /// Scheduling inputs for [`QueueStore::put`].

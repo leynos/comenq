@@ -235,7 +235,7 @@ pub struct QueuedEntry {
     /// Claim token while a worker is posting this entry.
     pub claim_token: Option<ClaimToken>,
     /// Whether an earlier attempt ended without showing that the comment was
-    /// not created. No later refusal clears it.
+    /// not created, or past attempts are unknown. No later refusal clears it.
     pub unconfirmed: bool,
     /// The comment to post.
     pub comment: Comment,

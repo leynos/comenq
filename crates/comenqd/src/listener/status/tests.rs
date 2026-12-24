@@ -8,7 +8,6 @@ use comenq_lib::{
     protocol::{AwaitEvent, Request, RequestState, Response},
 };
 use rstest::rstest;
-use std::io::Write as _;
 use std::sync::Arc;
 use tempfile::TempDir;
 use test_support::temp_config;
@@ -258,12 +257,8 @@ async fn del_succeeds_whether_or_not_pruning_does(#[case] broken: bool, #[case] 
     let queue = open(&dir).expect("queue");
     let records = queue.config().queue_path.join("await-deletions");
     for number in 0..4_353 {
-        // Records tied on time are all kept, so date each one apart.
-        let record = std::fs::File::create(records.join(format!("{number:08x}")));
-        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + number);
-        record
-            .and_then(|mut file| file.write_all(b"{}").and(file.set_modified(modified)))
-            .expect("record");
+        let record = format!(r#"{{"incarnation":"gone","sequence":{number}}}"#);
+        std::fs::write(records.join(format!("{number:08x}")), record).expect("record");
     }
     if broken {
         // Pruning must read history to spare records; a directory cannot be read.

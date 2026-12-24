@@ -13,8 +13,9 @@ pub(super) const MAX_QUEUE_BYTES: u64 = 32 * 1024 * 1024;
 /// Space reserved per entry for durable claim and ordering updates.
 pub(super) const ENTRY_MUTATION_HEADROOM_BYTES: u64 = 80;
 
-/// Size of the pretty-printed `unconfirmed` field, absent until first set. It
-/// fits within the headroom beside the worst order and claim growth.
+/// Size of the pretty-printed `unconfirmed` field. Entries from earlier
+/// releases lack it; it fits within their headroom beside the worst order and
+/// claim growth, and an entry that has it has spent that part.
 const UNCONFIRMED_JSON_BYTES: u64 = 23;
 
 /// Metadata needed to enforce the durable limits before retaining entry data.
@@ -263,7 +264,7 @@ pub(super) fn entry_headroom(entry: &StoredEntry) -> u64 {
     ENTRY_MUTATION_HEADROOM_BYTES
         .saturating_sub(order_growth)
         .saturating_sub(claim_growth)
-        .saturating_sub(if entry.unconfirmed {
+        .saturating_sub(if entry.unconfirmed.is_some() {
             UNCONFIRMED_JSON_BYTES
         } else {
             0
@@ -285,7 +286,7 @@ fn maximum_mutation_growth(entry: &StoredEntry) -> u64 {
         UUID_JSON_BYTES.saturating_sub(u64::try_from(claim_bytes).unwrap_or(u64::MAX));
     order_growth
         .saturating_add(claim_growth)
-        .saturating_add(if entry.unconfirmed {
+        .saturating_add(if entry.unconfirmed.is_some() {
             0
         } else {
             UNCONFIRMED_JSON_BYTES

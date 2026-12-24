@@ -41,6 +41,7 @@ pub(crate) fn request_from_comment(comment: &Comment) -> CommentRequest {
 pub(crate) fn queued_from_stored(entry: StoredEntry) -> Result<QueuedEntry, StoreError> {
     let id = EntryId::parse(&entry.id)
         .map_err(|error| StoreError::InvalidId(error.value().to_owned()))?;
+    let unconfirmed = entry.may_have_posted();
     Ok(QueuedEntry {
         id,
         lifetime: EntryLifetime::new(entry.incarnation),
@@ -49,7 +50,7 @@ pub(crate) fn queued_from_stored(entry: StoredEntry) -> Result<QueuedEntry, Stor
         enqueued_at: entry.enqueued_at,
         not_before: entry.not_before,
         claim_token: entry.claim_token.map(ClaimToken::new),
-        unconfirmed: entry.unconfirmed,
+        unconfirmed,
         comment: comment_from_request(&entry.request),
     })
 }
@@ -71,7 +72,7 @@ pub(crate) fn stored_from_queued(entry: &QueuedEntry) -> StoredEntry {
             .claim_token
             .as_ref()
             .map(|token| token.as_str().to_owned()),
-        unconfirmed: entry.unconfirmed,
+        unconfirmed: Some(entry.unconfirmed),
         request: request_from_comment(&entry.comment),
     }
 }

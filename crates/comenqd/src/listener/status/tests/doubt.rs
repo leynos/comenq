@@ -115,3 +115,69 @@ async fn a_refused_post_is_retried_despite_an_unreadable_removal_record() {
     let due = queue.claim_next_due_domain().await.expect("claim");
     assert_eq!(due.expect("due again").entry.id.as_str(), id);
 }
+
+/// Rewrite `id`'s entry as an earlier release wrote it.
+fn as_an_earlier_release_wrote_it(queue: &SharedQueue, id: &str) -> anyhow::Result<()> {
+    let name = format!("{id}.json");
+    let path = queue.config().queue_path.join("entries").join(name);
+    let mut entry: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    let Some(fields) = entry.as_object_mut() else {
+        anyhow::bail!("entry is not an object");
+    };
+    fields.remove("unconfirmed");
+    std::fs::write(&path, serde_json::to_vec_pretty(&entry)?)?;
+    Ok(())
+}
+
+/// What an earlier release attempted was never recorded.
+#[tokio::test]
+async fn an_entry_from_an_earlier_release_is_removed_in_doubt() {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let id = put(&queue, "older").await.expect("put");
+    as_an_earlier_release_wrote_it(&queue, &id).expect("downgrade");
+
+    queue.del(&id).await.expect("del");
+
+    assert_eq!(
+        ask(&queue, &id).await.expect("ask"),
+        Response::status(RequestState::RemovedUnconfirmed)
+    );
+}
+
+#[tokio::test]
+async fn an_entry_from_an_earlier_release_still_posts() {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let id = put(&queue, "older").await.expect("put");
+    as_an_earlier_release_wrote_it(&queue, &id).expect("downgrade");
+
+    let due = queue.claim_next_due_domain().await.expect("claim");
+    let entry = due.expect("due").entry;
+    assert_eq!(entry.id.as_str(), id);
+    queue
+        .complete_entry(&entry, "hash", Some(URL.into()))
+        .await
+        .expect("complete");
+
+    assert_eq!(
+        ask(&queue, &id).await.expect("ask"),
+        Response::status(RequestState::Posted {
+            comment_url: Some(URL.into())
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_new_entry_removed_before_any_attempt_is_plainly_removed() {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let id = put(&queue, "never tried").await.expect("put");
+
+    queue.del(&id).await.expect("del");
+
+    assert_eq!(
+        ask(&queue, &id).await.expect("ask"),
+        Response::status(RequestState::Removed)
+    );
+}

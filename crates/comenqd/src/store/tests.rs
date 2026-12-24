@@ -230,7 +230,7 @@ fn id_collision_with_a_different_request_uses_a_salted_id() {
             enqueued_at: 1000,
             not_before: 0,
             claim_token: None,
-            unconfirmed: false,
+            unconfirmed: Some(false),
             incarnation: String::new(),
             request: request("different"),
         })
@@ -259,7 +259,7 @@ fn unsafe_stored_identifiers_are_skipped_without_path_traversal() {
         enqueued_at: 1000,
         not_before: 0,
         claim_token: None,
-        unconfirmed: false,
+        unconfirmed: Some(false),
         incarnation: String::new(),
         request: request("unsafe"),
     };

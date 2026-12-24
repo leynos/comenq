@@ -37,7 +37,11 @@ fn persisted_accounting(queue_path: &Path) -> (usize, u64) {
             let remaining_headroom = ENTRY_MUTATION_HEADROOM_BYTES
                 .saturating_sub(u64::try_from(order_growth).expect("order growth fits u64"))
                 .saturating_sub(u64::try_from(claim_growth).expect("claim growth fits u64"))
-                .saturating_sub(if entry["unconfirmed"] == true { 23 } else { 0 });
+                .saturating_sub(if entry.get("unconfirmed").is_some() {
+                    23
+                } else {
+                    0
+                });
             let persisted_bytes = u64::try_from(bytes.len()).expect("entry size fits u64");
             persisted_bytes + remaining_headroom
         })

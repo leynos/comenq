@@ -1,31 +1,21 @@
-//! Retention order and the claim left behind by a stopped worker.
-
-use std::time::{Duration, UNIX_EPOCH};
+//! Retention and the claim left behind by a stopped worker.
 
 use rstest::rstest;
 
 use super::support::seeded_entry;
-use crate::{ClaimToken, RecordAge, expired_records};
-
-fn unnumbered(seconds: u64) -> RecordAge {
-    RecordAge::Unnumbered {
-        seconds,
-        modified: UNIX_EPOCH + Duration::from_secs(seconds),
-    }
-}
+use crate::{ClaimToken, expired_records};
 
 #[rstest]
-#[case::numbered_beats_any_time(
-    vec![RecordAge::Numbered(1), unnumbered(u64::from(u32::MAX))], 1, vec![1])]
-#[case::by_number(vec![RecordAge::Numbered(1), RecordAge::Numbered(2)], 1, vec![0])]
-#[case::ties_are_kept(vec![unnumbered(1), unnumbered(2), unnumbered(2)], 1, vec![0])]
-#[case::nothing_kept(vec![unnumbered(1)], 0, vec![0])]
+#[case::by_number(vec![1, 2], 1, vec![0])]
+#[case::whatever_the_order_given(vec![2, 3, 1], 2, vec![2])]
+#[case::nothing_kept(vec![1], 0, vec![0])]
+#[case::room_for_all(vec![1, 2], 2, vec![])]
 fn records_outside_the_newest_expire(
-    #[case] ages: Vec<RecordAge>,
+    #[case] sequences: Vec<u64>,
     #[case] keep: usize,
     #[case] expired: Vec<usize>,
 ) {
-    let records = ages.into_iter().enumerate().collect();
+    let records = sequences.into_iter().enumerate().collect();
     assert_eq!(expired_records(records, keep), expired);
 }
 
