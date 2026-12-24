@@ -152,6 +152,8 @@ impl QueueStore {
     pub(super) fn reclaim_claims(&self) -> Result<()> {
         for mut entry in self.entries()? {
             let was_claimed = entry.claim_token.take().is_some();
+            // Its attempt was cut off, so the comment may exist.
+            entry.unconfirmed |= was_claimed;
             let needs_incarnation = entry.incarnation.is_empty();
             if needs_incarnation {
                 entry.incarnation = Uuid::new_v4().to_string();

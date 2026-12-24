@@ -31,22 +31,24 @@ enum Op {
 /// What the model knows about one request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Model {
-    Queued,
+    /// Queued; `true` once an attempt has left its outcome open.
+    Queued(bool),
     Posted,
     Removed,
-    RemovedInFlight,
-    RemovedUnresolved,
+    /// Removed during an attempt; `true` when an earlier one was left open.
+    RemovedInFlight(bool),
+    RemovedUnconfirmed,
 }
 
 impl Model {
     fn agrees_with(self, status: &RequestStatus) -> bool {
         matches!(
             (self, status),
-            (Self::Queued, RequestStatus::Queued { .. })
+            (Self::Queued(_), RequestStatus::Queued { .. })
                 | (Self::Posted, RequestStatus::Posted { .. })
                 | (Self::Removed, RequestStatus::Removed)
-                | (Self::RemovedInFlight, RequestStatus::RemovalPending)
-                | (Self::RemovedUnresolved, RequestStatus::RemovedDuringPost)
+                | (Self::RemovedInFlight(_), RequestStatus::RemovalPending)
+                | (Self::RemovedUnconfirmed, RequestStatus::RemovedUnconfirmed)
         )
     }
 }
@@ -102,13 +104,23 @@ impl World {
     /// Reopen the queue, which forgets any attempt that was running.
     fn restart(&mut self) -> anyhow::Result<()> {
         self.queue = SharedQueue::open(Arc::clone(&self.config))?;
-        self.attempt = None;
-        for model in self.requests.values_mut() {
-            if *model == Model::RemovedInFlight {
-                *model = Model::RemovedUnresolved;
-            }
-        }
+        self.end_attempt(false);
         Ok(())
+    }
+
+    /// The open attempt ends without a post: `refused` says GitHub said no.
+    fn end_attempt(&mut self, refused: bool) {
+        let Some(entry) = self.attempt.take() else {
+            return;
+        };
+        if let Some(model) = self.requests.get_mut(entry.id.as_str()) {
+            *model = match *model {
+                Model::Queued(doubt) => Model::Queued(doubt || !refused),
+                Model::RemovedInFlight(false) if refused => Model::Removed,
+                Model::RemovedInFlight(_) => Model::RemovedUnconfirmed,
+                other => other,
+            };
+        }
     }
 
     async fn put(&mut self, step: usize) -> anyhow::Result<()> {
@@ -128,30 +140,23 @@ impl World {
         else {
             anyhow::bail!("put failed");
         };
-        self.requests.insert(entry.id, Model::Queued);
+        self.requests.insert(entry.id, Model::Queued(false));
         Ok(())
     }
 
     /// End the open attempt without a post.
     async fn fail(&mut self, refused: bool) -> anyhow::Result<()> {
-        let Some(entry) = self.attempt.take() else {
+        let Some(entry) = self.attempt.as_ref() else {
             return Ok(());
         };
-        let id = entry.id.as_str();
         let token = entry
             .claim_token
             .as_ref()
             .map_or("", |token| token.as_str());
-        self.queue.release_attempt(id, token, refused).await?;
-        if let Some(model) = self.requests.get_mut(id)
-            && *model == Model::RemovedInFlight
-        {
-            *model = if refused {
-                Model::Removed
-            } else {
-                Model::RemovedUnresolved
-            };
-        }
+        self.queue
+            .release_attempt(entry.id.as_str(), token, refused)
+            .await?;
+        self.end_attempt(refused);
         Ok(())
     }
 
@@ -159,7 +164,7 @@ impl World {
         let queued: Vec<String> = self
             .requests
             .iter()
-            .filter(|(_, model)| **model == Model::Queued)
+            .filter(|(_, model)| matches!(model, Model::Queued(_)))
             .map(|(id, _)| id.clone())
             .collect();
         let Some(id) = queued.get(pick % queued.len().max(1)) else {
@@ -170,10 +175,11 @@ impl World {
             .attempt
             .as_ref()
             .is_some_and(|entry| entry.id.as_str() == id);
-        let model = if in_flight {
-            Model::RemovedInFlight
-        } else {
-            Model::Removed
+        let doubt = self.requests.get(id) == Some(&Model::Queued(true));
+        let model = match (in_flight, doubt) {
+            (true, _) => Model::RemovedInFlight(doubt),
+            (false, true) => Model::RemovedUnconfirmed,
+            (false, false) => Model::Removed,
         };
         self.requests.insert(id.clone(), model);
         Ok(())
@@ -216,7 +222,7 @@ fn contents(root: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(ProptestConfig::with_cases(128))]
 
     #[test]
     fn every_request_reads_as_the_model_says(ops in prop::collection::vec(op(), 1..24)) {

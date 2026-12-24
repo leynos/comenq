@@ -1,7 +1,5 @@
 //! Ending a posting attempt that did not post.
 
-use comenq_domain::QueueError;
-
 use super::{SharedQueue, service};
 use crate::store::{Result as StoreResult, store_error_from_queue};
 
@@ -33,13 +31,19 @@ impl SharedQueue {
                     state.in_flight = None;
                 }
                 let store = &state.store;
-                if refused {
-                    store
-                        .settle_refused_attempt(&id, &claim_token)
-                        .map_err(QueueError::Repository)?;
+                let service = service(store, clock.as_ref(), sampler.as_ref(), policy);
+                if !refused {
+                    return service.release_unconfirmed(&id, &claim_token);
                 }
-                service(store, clock.as_ref(), sampler.as_ref(), policy)
-                    .release_claim(&id, &claim_token)
+                // Leaving the record's attempt set reads as in doubt, which is
+                // safe; keeping the claim would strand the entry.
+                if let Err(error) = store.settle_refused_attempt(&id, &claim_token) {
+                    tracing::warn!(
+                        error_kind = error.category(),
+                        "Failed to settle a removal record"
+                    );
+                }
+                service.release_claim(&id, &claim_token)
             })
             .await;
         if result.is_ok() {

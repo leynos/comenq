@@ -85,6 +85,7 @@ fn entry(id: &str) -> StoredEntry {
         enqueued_at: 1,
         not_before: 0,
         claim_token: None,
+        unconfirmed: false,
         request: request("posted before"),
     }
 }

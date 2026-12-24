@@ -25,7 +25,7 @@ fn wire_state(status: RequestStatus) -> RequestState {
         RequestStatus::Queued { eta_seconds } => RequestState::Queued { eta_seconds },
         RequestStatus::Posted { comment_url } => RequestState::Posted { comment_url },
         RequestStatus::RemovalPending => RequestState::RemovalPending,
-        RequestStatus::RemovedDuringPost => RequestState::RemovedDuringPost,
+        RequestStatus::RemovedUnconfirmed => RequestState::RemovedUnconfirmed,
         RequestStatus::Removed => RequestState::Removed,
         RequestStatus::Unknown => RequestState::Unknown,
     }

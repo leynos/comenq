@@ -53,6 +53,10 @@ pub struct StoredEntry {
     /// Claim token while a worker is posting this entry.
     #[serde(default)]
     pub claim_token: Option<String>,
+    /// Whether an earlier attempt may have created the comment. Daemons that
+    /// predate the field ignore it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unconfirmed: bool,
     /// The comment to post.
     pub request: CommentRequest,
 }
@@ -288,6 +292,7 @@ fn is_valid_id(id: &str) -> bool {
 mod await_lookup;
 pub(crate) use await_lookup::{AwaitCursor, AwaitState};
 mod await_deletions;
+pub(crate) use await_deletions::Removal;
 mod bounds;
 mod completion;
 mod history;

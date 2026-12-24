@@ -10,9 +10,11 @@ pub enum RemovalRecord {
     /// No removal is on record.
     #[default]
     Absent,
-    /// Removed, with no posting attempt left open.
+    /// Removed, with every attempt refused or none made.
     Plain,
-    /// Removed during a posting attempt that was not then refused.
+    /// Removed after an attempt that may have created the comment.
+    Unconfirmed,
+    /// Removed during a posting attempt that has not been refused.
     PostInProgress,
 }
 
@@ -51,8 +53,8 @@ pub enum RequestStatus {
     },
     /// Removed while being posted; the attempt has not ended.
     RemovalPending,
-    /// Removed during an attempt whose outcome was never learned.
-    RemovedDuringPost,
+    /// Removed, though an attempt may have created the comment.
+    RemovedUnconfirmed,
     /// Removed without being posted.
     Removed,
     /// Nothing on record: never queued, or too old to tell.
@@ -87,6 +89,8 @@ pub fn request_status(facts: StatusFacts) -> RequestStatus {
         RemovalRecord::Absent => RequestStatus::Unknown,
         RemovalRecord::Plain => RequestStatus::Removed,
         RemovalRecord::PostInProgress if facts.attempt_running => RequestStatus::RemovalPending,
-        RemovalRecord::PostInProgress => RequestStatus::RemovedDuringPost,
+        RemovalRecord::PostInProgress | RemovalRecord::Unconfirmed => {
+            RequestStatus::RemovedUnconfirmed
+        }
     }
 }

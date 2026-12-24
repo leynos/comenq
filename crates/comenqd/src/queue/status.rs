@@ -5,7 +5,7 @@
 //! is not a `QueueRepository` operation run by the queue service.
 
 use super::{AwaitError, AwaitOutcome, SharedQueue};
-use crate::store::StoreError;
+use crate::store::{Removal, StoreError};
 use comenq_domain::{PostedFact, RemovalRecord, RequestStatus, StatusFacts, request_status};
 
 impl SharedQueue {
@@ -71,16 +71,19 @@ impl SharedQueue {
     /// Gather what the removal record and the worker say about `id`.
     async fn removal_facts(&self, id: String) -> Result<StatusFacts, AwaitError> {
         self.with_state("request_state", move |state| {
-            let attempt = state
-                .store
-                .removal_record(&id)?
-                .map(|removal| removal.attempt);
-            let attempt_running =
-                matches!(&attempt, Some(Some(token)) if state.in_flight.as_ref() == Some(token));
-            let removal = match attempt {
+            let record = state.store.removal_record(&id)?;
+            let attempt_running = record.as_ref().is_some_and(|removal| {
+                removal.attempt.is_some() && removal.attempt == state.in_flight
+            });
+            let removal = match record {
                 None => RemovalRecord::Absent,
-                Some(None) => RemovalRecord::Plain,
-                Some(Some(_)) => RemovalRecord::PostInProgress,
+                Some(Removal {
+                    attempt: Some(_), ..
+                }) => RemovalRecord::PostInProgress,
+                Some(Removal {
+                    unconfirmed: true, ..
+                }) => RemovalRecord::Unconfirmed,
+                Some(_) => RemovalRecord::Plain,
             };
             Ok(StatusFacts {
                 removal,

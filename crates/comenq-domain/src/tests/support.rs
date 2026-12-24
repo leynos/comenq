@@ -143,6 +143,7 @@ impl QueueRepository for MemoryRepository {
             enqueued_at: entry.enqueued_at,
             not_before: entry.not_before,
             claim_token: None,
+            unconfirmed: false,
             comment: entry.comment,
         };
         state.next_lifetime = state.next_lifetime.saturating_add(1);
@@ -385,6 +386,7 @@ pub fn seeded_entry(
         enqueued_at,
         not_before,
         claim_token: None,
+        unconfirmed: false,
         comment: Comment::new("octocat", "hello-world", 7, id),
     }
 }

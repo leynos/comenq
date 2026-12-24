@@ -17,9 +17,9 @@ enum Answer {
 /// answer, the attempt is over, so no result may read as still pending.
 #[rstest]
 #[case::refused(Answer::Status(422), RequestStatus::Removed)]
-#[case::server_error(Answer::Status(502), RequestStatus::RemovedDuringPost)]
-#[case::timeout(Answer::TooLate, RequestStatus::RemovedDuringPost)]
-#[case::lost_connection(Answer::Unreachable, RequestStatus::RemovedDuringPost)]
+#[case::server_error(Answer::Status(502), RequestStatus::RemovedUnconfirmed)]
+#[case::timeout(Answer::TooLate, RequestStatus::RemovedUnconfirmed)]
+#[case::lost_connection(Answer::Unreachable, RequestStatus::RemovedUnconfirmed)]
 #[tokio::test]
 async fn the_answer_decides_what_a_removed_request_reads_as(
     #[case] answer: Answer,

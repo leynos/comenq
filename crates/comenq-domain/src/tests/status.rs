@@ -12,6 +12,13 @@ fn posted() -> Option<PostedFact> {
 #[case::posted_wins(None, posted(), RemovalRecord::Plain, false, RequestStatus::Posted { comment_url: None })]
 #[case::nothing(None, None, RemovalRecord::Absent, false, RequestStatus::Unknown)]
 #[case::removed(None, None, RemovalRecord::Plain, false, RequestStatus::Removed)]
+#[case::left_open(
+    None,
+    None,
+    RemovalRecord::Unconfirmed,
+    false,
+    RequestStatus::RemovedUnconfirmed
+)]
 #[case::running(
     None,
     None,
@@ -24,7 +31,7 @@ fn posted() -> Option<PostedFact> {
     None,
     RemovalRecord::PostInProgress,
     false,
-    RequestStatus::RemovedDuringPost
+    RequestStatus::RemovedUnconfirmed
 )]
 fn facts_decide_the_status(
     #[case] pending_eta: Option<u64>,

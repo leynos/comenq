@@ -121,9 +121,9 @@ pub enum RequestState {
     },
     /// Removed from the queue while being posted; the comment may still appear.
     RemovalPending,
-    /// Removed while being posted, and the daemon never learned the outcome:
-    /// the comment may have been posted.
-    RemovedDuringPost,
+    /// Removed, though an attempt ended without showing that the comment was
+    /// not created: it may have been posted.
+    RemovedUnconfirmed,
     /// Removed from the queue without being posted.
     Removed,
     /// Neither queued nor recorded: never queued, or too old to tell.

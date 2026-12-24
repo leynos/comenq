@@ -243,6 +243,7 @@ mod tests {
                 enqueued_at: 1_000,
                 not_before: 0,
                 claim_token: None,
+                unconfirmed: false,
                 comment: Comment::new("octocat", "hello-world", 7, "body"),
             },
             eta_seconds,

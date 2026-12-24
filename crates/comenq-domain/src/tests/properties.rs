@@ -39,6 +39,7 @@ fn entry_strategy() -> impl Strategy<Value = QueuedEntry> {
                 enqueued_at,
                 not_before,
                 claim_token: None,
+                unconfirmed: false,
             },
         )
 }

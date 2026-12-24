@@ -228,7 +228,7 @@ async fn a_restart_during_a_post_leaves_its_outcome_unknown() {
 
     assert_eq!(
         ask(&reopened, &id).await.expect("ask"),
-        Response::status(RequestState::RemovedDuringPost)
+        Response::status(RequestState::RemovedUnconfirmed)
     );
 }
 
@@ -296,7 +296,7 @@ async fn an_accepted_post_that_history_cannot_take_stays_in_doubt() {
     assert!(completed.is_err(), "the history write should fail");
     assert_eq!(
         ask(&queue, &id).await.expect("ask"),
-        Response::status(RequestState::RemovedDuringPost)
+        Response::status(RequestState::RemovedUnconfirmed)
     );
 }
 
@@ -324,3 +324,5 @@ async fn a_removal_is_dated_by_the_queues_clock() {
         serde_json::from_slice(&std::fs::read(record).expect("read")).expect("json");
     assert_eq!(value["removed_at"], 12_345);
 }
+
+mod doubt;

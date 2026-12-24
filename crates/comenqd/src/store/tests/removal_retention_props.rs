@@ -47,6 +47,7 @@ fn write(dir: &TempDir, store: &QueueStore, id: &str, record: &Generated) {
             enqueued_at: 1,
             not_before: 0,
             claim_token: None,
+            unconfirmed: false,
             request: request("posted before"),
         };
         store

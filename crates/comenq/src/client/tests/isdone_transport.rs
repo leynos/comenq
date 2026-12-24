@@ -16,9 +16,9 @@ const URL: &str = "https://github.com/o/r/issues/1#issuecomment-1";
 #[case::posted(RequestState::Posted { comment_url: Some(URL.into()) }, "posted https://github.com/o/r/issues/1#issuecomment-1", CommandOutcome::Finished)]
 #[case::posted_legacy(RequestState::Posted { comment_url: None }, "posted", CommandOutcome::Finished)]
 #[case::removed(RequestState::Removed, "removed", CommandOutcome::Finished)]
-#[case::removed_during_post(
-    RequestState::RemovedDuringPost,
-    "removed during a post: it may have been posted",
+#[case::removed_unconfirmed(
+    RequestState::RemovedUnconfirmed,
+    "removed, but it may have been posted",
     CommandOutcome::Finished
 )]
 #[case::removal_pending(

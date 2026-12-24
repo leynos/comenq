@@ -67,6 +67,9 @@ pub(super) struct AwaitDeletionRecord {
     /// attempt is refused. Earlier releases ignore it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attempt: Option<String>,
+    /// Copied from the entry: an earlier attempt may have created the comment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unconfirmed: bool,
 }
 
 /// What a readable removal record says.
@@ -74,6 +77,8 @@ pub(super) struct AwaitDeletionRecord {
 pub(crate) struct Removal {
     /// Claim token of an attempt open at removal and not since refused.
     pub(crate) attempt: Option<String>,
+    /// Whether an attempt before that one may have created the comment.
+    pub(crate) unconfirmed: bool,
 }
 
 /// Proof that the record lock is held, required to replace or unlink a record.
@@ -105,6 +110,7 @@ impl QueueStore {
                 let record: AwaitDeletionRecord = serde_json::from_slice(&bytes)?;
                 Ok(Some(Removal {
                     attempt: record.attempt,
+                    unconfirmed: record.unconfirmed,
                 }))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -118,6 +124,7 @@ impl QueueStore {
             incarnation: entry.incarnation.clone(),
             removed_at: Some(removed_at),
             attempt: entry.claim_token.clone(),
+            unconfirmed: entry.unconfirmed,
         };
         self.write_record(&self.lock_records(), &entry.id, &record)
     }
@@ -132,8 +139,9 @@ impl QueueStore {
         self.write_atomic(&self.await_deletion_path(id)?, &bytes)
     }
 
-    /// Record that the attempt `claim_token` was refused, so a request removed
-    /// during it was not posted.
+    /// Record that the attempt `claim_token` was refused. A request removed
+    /// during it was not posted by that attempt; `unconfirmed` still speaks for
+    /// earlier ones.
     pub(crate) fn settle_refused_attempt(&self, id: &str, claim_token: &str) -> Result<()> {
         let held = self.lock_records();
         let path = self.await_deletion_path(id)?;

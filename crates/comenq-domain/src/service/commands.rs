@@ -69,6 +69,7 @@ where
                     .saturating_add(flutter_seconds)
             },
             claim_token: None,
+            unconfirmed: false,
             comment: request.comment.clone(),
         };
         ordered.push(provisional.clone());
@@ -199,6 +200,31 @@ where
         id: &str,
         claim_token: &str,
     ) -> Result<ReleaseOutcome, QueueError<R::Error>> {
+        self.end_claim(id, claim_token, false)
+    }
+
+    /// Release a claim whose attempt may have created the comment.
+    ///
+    /// As [`release_claim`](Self::release_claim), but the entry is left marked
+    /// [`unconfirmed`](QueuedEntry::unconfirmed).
+    ///
+    /// # Errors
+    ///
+    /// As [`release_claim`](Self::release_claim).
+    pub fn release_unconfirmed(
+        &self,
+        id: &str,
+        claim_token: &str,
+    ) -> Result<ReleaseOutcome, QueueError<R::Error>> {
+        self.end_claim(id, claim_token, true)
+    }
+
+    fn end_claim(
+        &self,
+        id: &str,
+        claim_token: &str,
+        unconfirmed: bool,
+    ) -> Result<ReleaseOutcome, QueueError<R::Error>> {
         let id = parse_id(id)?;
         let now = self.clock.unix_now();
         let Some(mut entry) = self.repository.find(&id)? else {
@@ -210,6 +236,7 @@ where
         let attempted_at = self.repository.last_attempt()?.unwrap_or(0).max(now);
         self.repository.record_attempt(attempted_at)?;
         entry.claim_token = None;
+        entry.unconfirmed |= unconfirmed;
         self.repository.save(&entry)?;
         Ok(ReleaseOutcome::Released)
     }
