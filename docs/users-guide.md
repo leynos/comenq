@@ -616,24 +616,30 @@ comenq isdone 1a2b3c4d
 changes the queue, takes none of the places available to `await`, and is safe
 to run as often as needed. It uses the five-second client reply deadline.
 
-| Exit status | stdout                                   | Meaning                                |
-| ----------- | ---------------------------------------- | -------------------------------------- |
-| `0`         | `posted <comment URL>`                   | The comment was posted.                |
-| `0`         | `posted`                                 | Posted; legacy history has no URL.     |
-| `0`         | `removed`                                | Removed from the queue without a post. |
-| `1`         | `queued (<ETA> remaining)`               | Still queued; the ETA is approximate.  |
-| `1`         | `removal pending: a post is in progress` | Removed while being posted; see below. |
-| `2`         | none; the message is on stderr           | The answer could not be determined.    |
+| Exit status | stdout                                           | Meaning                                |
+| ----------- | ------------------------------------------------ | -------------------------------------- |
+| `0`         | `posted <comment URL>`                           | The comment was posted.                |
+| `0`         | `posted`                                         | Posted; legacy history has no URL.     |
+| `0`         | `removed`                                        | Removed from the queue without a post. |
+| `0`         | `removed during a post: it may have been posted` | Removed, outcome unknown; see below.   |
+| `1`         | `queued (<ETA> remaining)`                       | Still queued; the ETA is approximate.  |
+| `1`         | `removal pending: a post is in progress`         | Removed while being posted; see below. |
+| `2`         | none; the message is on stderr                   | The answer could not be determined.    |
 
 _Table 3: `isdone` exit statuses._
 
 A request stays queued through failed posting attempts. `del` cannot recall a
 post that has already started, so a request removed while the daemon is posting
 it reads as `removal pending` until that attempt ends, although `list` no
-longer shows it. It then reports `posted`, or `removed` if the attempt failed.
-The daemon does not remember an attempt across a restart: if it stops or
-crashes during one, the request reads as `removed` although GitHub may have
-accepted the comment. Check the pull request when that matters.
+longer shows it. How the attempt ends decides what it reads as afterwards:
+
+- GitHub accepts the comment: `posted`.
+- GitHub refuses it with a client error (a 4xx status), such as a missing
+  permission: `removed`.
+- No answer settles it (a timeout, a lost connection or a 5xx status), GitHub
+  accepts it but the daemon cannot record that, or the daemon stops during the
+  attempt: `removed during a post: it may have been posted`. Check the pull
+  request when that matters.
 
 ### Unknown identifiers
 
@@ -648,12 +654,12 @@ startup and after each further 256 removals, so a long-removed request reads as
 unknown. Records that still hide an earlier post under the same identifier are
 kept besides. A record the daemon cannot read gives status 2, not `removed`.
 
-To keep each poll cheap, `isdone` looks for a post among the newest 10,000
-posting-history records, more than three months of posts at the default
-cooldown. A request posted before those reads as unknown; `hist` still lists
-it, and `await` still returns its URL. `hist` lists posting attempts only, so a
-request removed before its first attempt never appears there, and a missing row
-does not show whether an identifier was ever queued.
+`isdone` searches the whole posting history, newest first, and stops at the
+post it wants, so a posted request is found however old it is. Only an unknown
+identifier reads the whole log, and a poller stops there with status 2. `hist`
+lists posting attempts only, so a request removed before its first attempt
+never appears there, and a missing row does not show whether an identifier was
+ever queued.
 
 ### Status 2 and polling
 

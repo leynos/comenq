@@ -113,12 +113,15 @@ A request that is still queued prints
 .B queued
 followed by its ETA. One removed while being posted prints
 .B "removal pending: a post is in progress"
-until the attempt ends; if the daemon stops during the attempt, it reads as
-removed although the comment may have been posted. The command never changes the queue, takes no
+until the attempt ends. If GitHub then neither accepts nor refuses the comment,
+or the daemon stops during the attempt, it prints
+.B "removed during a post: it may have been posted"
+and counts as completed.
+The command never changes the queue, takes no
 .B await
 waiter place and uses the client reply deadline of five seconds. The daemon
-keeps at least the 4096 most recent removals and looks for a post among the
-newest 10,000 history records; an older request is reported as unknown. To poll, repeat only while the status is 1:
+keeps at least the 4096 most recent removals; an older one is reported as
+unknown. To poll, repeat only while the status is 1:
 .RS
 .PP
 .nf

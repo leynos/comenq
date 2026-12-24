@@ -406,7 +406,7 @@ handling, so `run` operates on validated data without rechecking it.
 ### 2.4. Client Subcommands and ETA Semantics
 
 The historical blueprint above shows a client that only enqueues a comment. The
-shipped client exposes seven subcommands, all sharing a global `--socket` flag
+shipped client exposes eight subcommands, all sharing a global `--socket` flag
 (also settable via the `COMENQ_SOCKET` environment variable):
 
 - `comenq put <owner/repo> <pr_number> <comment_body>`: enqueues a comment and
@@ -461,19 +461,26 @@ shipped client exposes seven subcommands, all sharing a global `--socket` flag
   | `posted`, without URL    | `posted`                   | 0    |
   | `removed`                | `removed`                  | 0    |
   | `removal_pending`        | `removal pending: ...`     | 1    |
+  | `removed_during_post`    | `removed during a ...`     | 0    |
+  | `removed_during_post`    | `removed during a ...`     | 0    |
   | `unknown`                | none (message on stderr)   | 2    |
   | error or transport fault | none (message on stderr)   | 2    |
 
   _Table: `isdone` reply to exit status mapping._
 
   Telling `removed` from `unknown` uses the deletion markers that already stop
-  `await` resurfacing an old URL. Posting history could not hold these records:
-  it is append-only, `hist` pages it by byte offset, and it is never pruned,
-  whereas removal records are bounded. An entry removed while its post is in
-  flight reads as `removal_pending` until the attempt ends. `status` reads only
-  the newest 10,000 history records, so an older post reads as unknown. A
+  `await` resurfacing an old URL (see §3.2). Posting history could not hold
+  these records: it is append-only, `hist` pages it by byte offset, and it is
+  never pruned, whereas removal records are bounded. An entry removed while its
+  post is in flight reads as `removal_pending` until the attempt ends, and as
+  `removed_during_post` if nothing showed whether the comment was created. A
   daemon that predates the request rejects it, and the client reports that the
   daemon needs updating; there is no fallback to `await`.
+
+  The rule is a pure function in `comenq-domain` (`request_status`), and the
+  retention limit is part of `QueuePolicy`. The history search stays in the
+  store adapter rather than behind `QueueRepository`: the queue service runs
+  under the queue lock, and a search of an unbounded log must not hold it.
 
 The `<id>` must contain exactly eight hexadecimal characters. An unknown ID
 fails before the first countdown. A failed posting attempt remains queued and
@@ -700,6 +707,19 @@ identifier lifetime and returns unknown instead of exposing an older success.
 Startup removes markers for identifiers that are queued again, because the
 pending entry then takes precedence. These markers do not appear in the `hist`
 protocol or CLI.
+
+A marker also holds `removed_at`, the removal time from the queue's clock, and,
+when the entry was claimed, `attempt`, the claim token of the open posting
+attempt. Only a definite refusal (a 4xx status from GitHub) clears `attempt`; a
+timeout, lost connection or 5xx status leaves it, as does a success that could
+not be written to history. A recorded successful post clears the marker.
+Markers from earlier releases have neither field and are dated by their
+modification time; earlier daemons ignore both. Once more than 4,352 markers
+exist, the daemon keeps the newest 4,096, ordering ties within a second by
+modification time and then identifier, besides any marker whose identifier has
+a success in history. Pruning runs when the queue opens and, in the background,
+after `del`; a marker is unlinked only if it is unchanged when read again under
+the lock that writers take.
 
 The store admits at most 1,024 pending entries and caps total accounted queue
 data at 32 MiB. Accounting includes each regular entry file's raw bytes plus
@@ -1337,13 +1357,23 @@ request operation:
 {"op":"bust","id":"1a2b3c4d"}
 {"op":"del","id":"1a2b3c4d"}
 {"op":"await","id":"1a2b3c4d"}
+{"op":"status","id":"1a2b3c4d"}
 {"op":"hist","limit":20}
 ```
 
 Replies use one tagged `Response` per connection. `put` replies include an
 `entry`, `list` replies include `entries`, and `hist` replies include `history`
-and a `next_cursor` when more records remain. Other successful operations return
-`{"outcome":"ok"}`, and failures return `{"outcome":"error","message":"..."}`.
+and a `next_cursor` when more records remain. `status` replies include a
+`status` object, tagged by `state`: `queued` (with `eta_seconds`), `posted`
+(with `comment_url`, possibly null), `removal_pending`, `removed_during_post`,
+`removed` or `unknown`. For example:
+
+```json
+{"outcome":"ok","status":{"state":"queued","eta_seconds":61}}
+```
+
+Other successful operations return `{"outcome":"ok"}`, and failures return
+`{"outcome":"error","message":"..."}`.
 
 `await` instead streams one JSON object per line. For example, while an entry
 is pending and then after GitHub accepts the comment, the daemon may send:
@@ -1369,7 +1399,7 @@ the daemon log retains the detailed error.
 ### 5.4. Historical Source for `comenq` (Client)
 
 The following is historical pseudocode for the original single-purpose client;
-it is not the shipped implementation. The current client uses the seven
+it is not the shipped implementation. The current client uses the eight
 subcommands described in Section 2.4 and sends tagged `Request` values, then
 handles a `Response` or an `AwaitEvent` stream from the daemon.
 

@@ -32,14 +32,15 @@ while comenq isdone 1a2b3c4d; status=$?; [ "$status" -eq 1 ]; do sleep 30; done
 ```
 
 Requests removed before the upgrade are reported as removed if the daemon still
-holds their deletion markers, subject to the retention and history limits
-described in the [users' guide](users-guide.md#unknown-identifiers).
+holds their deletion markers, subject to the retention described in the
+[users' guide](users-guide.md#unknown-identifiers).
 
 ## What does not need to change
 
 Existing commands keep their output, exit statuses and wire format, and a new
-daemon serves older clients. The daemon now records a removal time in its
-deletion markers; a daemon from the previous release still reads them.
+daemon serves older clients. The daemon now records a removal time, and any
+posting attempt open at the time, in its deletion markers; a daemon from the
+previous release still reads them.
 
 Library consumers: `comenq_lib::protocol` gains `Request::Status`,
 `RequestState` and a `status` field on `Response::Ok`, so exhaustive matches on

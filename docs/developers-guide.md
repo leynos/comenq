@@ -151,23 +151,32 @@ URL after a reused entry is deleted. Legacy successful history without a URL
 produces an explicit terminal error.
 
 `SharedQueue::request_state` answers `Request::Status` in one reply, without a
-waiter permit. It reuses the await lookup, reading at most the newest 10,000
-history records (about 40 ms in a release build, where a full 50,000-record, 38
-MB log took 210 ms) on a blocking thread. For an identifier with neither an
-entry nor a recorded post it then checks, under the queue mutex, whether the
-worker's claimed post is still unsettled (`RemovalPending`), and whether a
-deletion marker exists (`Removed`, otherwise `Unknown`). A marker that cannot
-be parsed is an error, so the client reports that it cannot tell. The unsettled
-identifier is held in memory only, set with the claim and cleared by
-completion, release or worker recovery.
+waiter permit. It gathers facts and `comenq_domain::request_status` decides:
+pending work first, then a recorded post, then the deletion marker. The history
+search runs newest first on a blocking thread and stops at the post; only an
+identifier with no post on record reads the whole log. The listener maps the
+domain's `RequestStatus` to the wire `RequestState`.
 
-A deletion marker records `removed_at`; markers written by earlier releases
-lack it and are dated by their modification time, and earlier daemons ignore
-it. At startup, and after a `del` in a background task, the store prunes when
-more than 4352 markers exist: it keeps the newest 4096, besides any whose
-identifier has a successful attempt in history, since dropping one of those
-would let an older URL resurface. The next pass waits for 256 more markers. A
-failed pass is logged and never fails `del`.
+A marker written while the entry was claimed carries the claim token as
+`attempt`. While that token is the worker's unsettled one (held in memory, set
+by the claim and cleared by completion, release or worker recovery) the request
+is `RemovalPending`; afterwards it is `RemovedDuringPost`. A successful post
+clears the marker. A refusal (a GitHub 4xx status) clears `attempt`, leaving
+`Removed`; a timeout, lost connection or server error leaves it, as does a
+restart. A marker that cannot be parsed is an error, so the client reports that
+it cannot tell.
+
+A marker records `removed_at`, taken from the queue's clock. Markers written by
+earlier releases lack it and are dated by their modification time, which also
+orders removals made within one second; earlier daemons ignore the added
+fields. When the queue opens, and after a `del` in a background task, the store
+prunes when more than 4352 markers exist: it keeps the newest
+`QueuePolicy::removal_records_kept` (4096), besides any whose identifier has a
+successful attempt in history, since dropping one of those would let an older
+URL resurface. The next pass waits for 256 more markers. A pass takes no queue
+lock; it unlinks a marker only after reading it again, unchanged, under the
+record lock that writers also take. A failed pass is logged and never fails
+`del`.
 
 The worker receives an ordered pool of `TokenClient` values. Before each post,
 it reads the latest history record's `token_hash` and selects the next matching
