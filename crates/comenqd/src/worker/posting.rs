@@ -23,6 +23,18 @@ pub(super) enum PostCommentError {
     Timeout,
 }
 
+impl PostCommentError {
+    /// Whether GitHub answered that it did not create the comment.
+    ///
+    /// A timeout, a lost connection or a server error leaves that in doubt.
+    pub(super) fn is_refusal(&self) -> bool {
+        matches!(
+            self,
+            Self::Api(octocrab::Error::GitHub { source, .. }) if source.status_code.is_client_error()
+        )
+    }
+}
+
 /// Submit a comment to GitHub with the configured API deadline.
 ///
 /// A deadline expiry is kept distinct from an API response failure so the

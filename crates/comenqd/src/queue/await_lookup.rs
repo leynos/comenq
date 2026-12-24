@@ -153,7 +153,7 @@ impl SharedQueue {
     }
 
     /// Keep the history adapter replaceable for deterministic concurrency tests.
-    pub(super) async fn resolve_await_store_with_history<F>(
+    async fn resolve_await_store_with_history<F>(
         &self,
         id: &str,
         cursor: Option<AwaitCursor>,

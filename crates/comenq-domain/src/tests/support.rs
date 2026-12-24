@@ -160,7 +160,7 @@ impl QueueRepository for MemoryRepository {
         Ok(())
     }
 
-    fn remove(&self, id: &EntryId) -> Result<(), Self::Error> {
+    fn remove(&self, id: &EntryId, _removed_at: u64) -> Result<(), Self::Error> {
         let mut state = self.state();
         check(&state, "remove")?;
         state.entries.retain(|entry| entry.id != *id);

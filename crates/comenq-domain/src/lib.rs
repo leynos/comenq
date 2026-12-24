@@ -31,6 +31,7 @@ mod model;
 mod policy;
 mod ports;
 mod service;
+mod status;
 
 pub use error::{InvalidEntryId, QueueError};
 pub use model::{
@@ -42,6 +43,7 @@ pub use service::{
     CommandOutcome, PutComment, QueryOutcome, QueueCommand, QueueQuery, QueueService,
     ReleaseOutcome,
 };
+pub use status::{PostedFact, RemovalRecord, RequestStatus, StatusFacts, request_status};
 
 #[cfg(test)]
 mod tests;

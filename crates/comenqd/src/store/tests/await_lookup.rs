@@ -71,7 +71,7 @@ fn pending_entry_takes_precedence_over_an_older_success() {
     };
     assert_eq!(eta_seconds, 600);
     assert!(cursor.offset > 0);
-    store.del(&entry.id).expect("delete");
+    store.del(&entry.id, 1_000).expect("delete");
     assert_eq!(
         store
             .resolve_await(&entry.id, Some(&cursor), 600, 1100)
@@ -106,7 +106,7 @@ fn completion_lookup_skips_corrupt_lines_and_failures(
     } else {
         let record = HistoryRecord::failure(&entry, "", 1100, "failed");
         store.append_history(&record).expect("append failure");
-        store.del(&entry.id).expect("remove failed entry");
+        store.del(&entry.id, 1_000).expect("remove failed entry");
     }
     let path = dir.path().join("history.jsonl");
     let mut bytes = fs::read(&path).expect("read");
@@ -187,7 +187,9 @@ fn legacy_entries_gain_persisted_distinct_lifetimes_before_waiting() {
         .resolve_await(&entry.id, None, 600, 1000)
         .expect("repeat lookup");
     assert!(matches!(stable, AwaitState::Pending { cursor: ref again, .. } if *again == cursor));
-    reopened.del(&entry.id).expect("delete legacy lifetime");
+    reopened
+        .del(&entry.id, 1_000)
+        .expect("delete legacy lifetime");
     fs::write(&path, legacy_bytes).expect("seed another legacy lifetime");
     reopened
         .recover_worker_state()

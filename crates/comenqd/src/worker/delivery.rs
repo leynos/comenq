@@ -106,7 +106,11 @@ async fn record_post_failure(
     }
     if let Some(claim_token) = entry.claim_token.as_ref() {
         queue
-            .release_claim(entry.id.as_str(), claim_token.as_str())
+            .release_attempt(
+                entry.id.as_str(),
+                claim_token.as_str(),
+                failure.is_refusal(),
+            )
             .await?;
     }
     Ok(())

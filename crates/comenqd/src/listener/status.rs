@@ -5,7 +5,8 @@
 //! request, so polling cannot crowd out waiting clients.
 
 use crate::queue::SharedQueue;
-use comenq_lib::protocol::Response;
+use comenq_domain::RequestStatus;
+use comenq_lib::protocol::{RequestState, Response};
 
 /// Report where `id` stands, pairing a refusal with its error category.
 pub(super) async fn dispatch_status(
@@ -13,10 +14,24 @@ pub(super) async fn dispatch_status(
     id: &str,
 ) -> (Response, Option<&'static str>) {
     match queue.request_state(id).await {
-        Ok(state) => (Response::status(state), None),
+        Ok(status) => (Response::status(wire_state(status)), None),
         Err(error) => (Response::error(error.message()), Some(error.category())),
     }
 }
 
+/// Map the domain's answer to its wire form.
+fn wire_state(status: RequestStatus) -> RequestState {
+    match status {
+        RequestStatus::Queued { eta_seconds } => RequestState::Queued { eta_seconds },
+        RequestStatus::Posted { comment_url } => RequestState::Posted { comment_url },
+        RequestStatus::RemovalPending => RequestState::RemovalPending,
+        RequestStatus::RemovedDuringPost => RequestState::RemovedDuringPost,
+        RequestStatus::Removed => RequestState::Removed,
+        RequestStatus::Unknown => RequestState::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod model;
 #[cfg(test)]
 mod tests;

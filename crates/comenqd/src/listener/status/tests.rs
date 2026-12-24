@@ -217,7 +217,7 @@ async fn removing_an_entry_being_posted_is_pending_until_the_attempt_ends(
 }
 
 #[tokio::test]
-async fn after_a_restart_no_post_is_in_flight_so_the_removal_stands() {
+async fn a_restart_during_a_post_leaves_its_outcome_unknown() {
     let dir = TempDir::new().expect("tempdir");
     let queue = open(&dir).expect("queue");
     let id = put(&queue, "interrupted").await.expect("put");
@@ -228,7 +228,7 @@ async fn after_a_restart_no_post_is_in_flight_so_the_removal_stands() {
 
     assert_eq!(
         ask(&reopened, &id).await.expect("ask"),
-        Response::status(RequestState::Removed)
+        Response::status(RequestState::RemovedDuringPost)
     );
 }
 
@@ -275,4 +275,52 @@ async fn del_succeeds_whether_or_not_pruning_does(#[case] broken: bool, #[case] 
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert_eq!(count(), expected);
+}
+
+/// The attempt is over, so the answer must be final, and the mark must stay.
+#[tokio::test]
+async fn an_accepted_post_that_history_cannot_take_stays_in_doubt() {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let id = put(&queue, "unrecorded").await.expect("put");
+    let claimed = queue.claim_next_due_domain().await.expect("claim");
+    let entry = claimed.expect("due").entry;
+    queue.del(&id).await.expect("del");
+    let history = queue.config().queue_path.join("history.jsonl");
+    std::fs::write(&history, b"").expect("history");
+    let read_only = std::os::unix::fs::PermissionsExt::from_mode(0o444);
+    std::fs::set_permissions(&history, read_only).expect("read-only");
+
+    let completed = queue.complete_entry(&entry, "hash", Some(URL.into())).await;
+
+    assert!(completed.is_err(), "the history write should fail");
+    assert_eq!(
+        ask(&queue, &id).await.expect("ask"),
+        Response::status(RequestState::RemovedDuringPost)
+    );
+}
+
+#[derive(Debug)]
+struct At(u64);
+
+impl crate::queue::UnixClock for At {
+    fn unix_now(&self) -> u64 {
+        self.0
+    }
+}
+
+#[tokio::test]
+async fn a_removal_is_dated_by_the_queues_clock() {
+    let dir = TempDir::new().expect("tempdir");
+    let config = Config::from(temp_config(&dir).with_cooldown(0));
+    let queue =
+        SharedQueue::open_with_clock(Arc::new(config), Arc::new(At(12_345))).expect("queue");
+    let id = put(&queue, "dated").await.expect("put");
+
+    queue.del(&id).await.expect("del");
+
+    let record = queue.config().queue_path.join("await-deletions").join(id);
+    let value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(record).expect("read")).expect("json");
+    assert_eq!(value["removed_at"], 12_345);
 }

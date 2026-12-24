@@ -202,7 +202,7 @@ fn completion_is_idempotent_after_delete_and_records_the_post_without_removing_a
         .claim_next_due(600, 1000)
         .expect("claim")
         .expect("due entry");
-    store.del(&entry.id).expect("delete in-flight entry");
+    store.del(&entry.id, 1_000).expect("delete in-flight entry");
     let replacement = store
         .put(request("claim"), &immediate(0), 1000)
         .expect("replace");
@@ -229,7 +229,7 @@ fn repository_completion_with_a_stale_token_keeps_the_replacement() {
         .expect("claim")
         .expect("due entry");
     let posted = queued_from_stored(claimed).expect("convert the claim");
-    store.del(&entry.id).expect("delete in-flight entry");
+    store.del(&entry.id, 1_000).expect("delete in-flight entry");
     let replacement = store
         .put(request("claim"), &immediate(0), 1000)
         .expect("replace");
@@ -262,7 +262,7 @@ fn repository_tokenless_completion_of_a_missing_entry_is_refused() {
     let queued = QueueRepository::find(&store, &id)
         .expect("find")
         .expect("entry is queued");
-    store.del(&entry.id).expect("delete entry");
+    store.del(&entry.id, 1_000).expect("delete entry");
 
     let error = QueueRepository::complete(
         &store,

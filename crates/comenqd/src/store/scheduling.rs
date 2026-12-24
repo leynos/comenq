@@ -142,8 +142,8 @@ impl QueueStore {
     }
 
     /// Remove the identified entry from the queue.
-    pub fn del(&self, id: &str) -> Result<()> {
-        domain_service(self, 0, 0, 0)
+    pub fn del(&self, id: &str, removed_at: u64) -> Result<()> {
+        domain_service(self, removed_at, 0, 0)
             .del(id)
             .map_err(store_error_from_queue)
     }

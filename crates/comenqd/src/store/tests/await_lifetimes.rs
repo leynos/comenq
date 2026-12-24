@@ -27,7 +27,9 @@ fn deleted_reused_identifier_does_not_resurface_an_older_url() {
         .expect("reuse deterministic identifier");
     assert_eq!(replacement.id, original.id);
     assert_ne!(replacement.incarnation, original.incarnation);
-    store.del(&replacement.id).expect("delete replacement");
+    store
+        .del(&replacement.id, 1_000)
+        .expect("delete replacement");
 
     assert_eq!(
         store
@@ -51,7 +53,7 @@ fn startup_clears_a_deletion_marker_when_the_entry_was_not_removed() {
         .put(request("interrupted delete"), &immediate(0), 1000)
         .expect("put");
     store
-        .write_await_deletion(&entry)
+        .write_await_deletion(&entry, 1_000)
         .expect("persist deletion intent");
 
     let reopened = open_store(&dir);
@@ -83,7 +85,9 @@ fn later_success_clears_a_reuse_deletion_marker() {
     let deleted = store
         .put(request.clone(), &immediate(0), 1000)
         .expect("put second incarnation");
-    store.del(&deleted.id).expect("delete second incarnation");
+    store
+        .del(&deleted.id, 1_000)
+        .expect("delete second incarnation");
     assert_eq!(
         store
             .resolve_await(&deleted.id, None, 600, 1200)
@@ -122,7 +126,7 @@ fn a_replacement_cannot_redirect_an_existing_wait() {
     else {
         panic!("pending")
     };
-    store.del(&entry.id).expect("delete");
+    store.del(&entry.id, 1_000).expect("delete");
     let replacement = store
         .put(request("reuse"), &immediate(0), 1000)
         .expect("replace");
@@ -204,7 +208,7 @@ proptest! {
                 }
                 2 => {
                     if let Some(entry) = current.take() {
-                        store.del(&id).expect("delete current lifetime");
+                        store.del(&id, 1_000).expect("delete current lifetime");
                         latest_lifetime_deleted = true;
                         prop_assert_eq!(entry.id, id.clone());
                     }

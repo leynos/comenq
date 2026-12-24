@@ -134,6 +134,30 @@ async fn a_runtime_that_cannot_start_keeps_the_commands_error_status(
     Ok(())
 }
 
+/// A daemon that accepts and never answers is abandoned at the reply deadline.
+#[tokio::test]
+async fn a_daemon_that_does_not_reply_exits_two() -> Result<(), Box<dyn Error>> {
+    let directory = tempfile::tempdir()?;
+    let socket = directory.path().join("daemon.sock");
+    let listener = UnixListener::bind(&socket)?;
+    let silent = tokio::spawn(async move {
+        let connection = listener.accept().await;
+        std::future::pending::<()>().await;
+        drop(connection);
+    });
+
+    let output = tokio::time::timeout(Duration::from_secs(10), run_isdone(&socket, ID)).await??;
+    silent.abort();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr)?,
+        "timed out waiting for daemon reply\n"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_missing_daemon_exits_two() -> Result<(), Box<dyn Error>> {
     let directory = tempfile::tempdir()?;

@@ -13,8 +13,8 @@ use std::time::Instant;
 pub(super) struct QueueState {
     pub(super) store: QueueStore,
     pub(super) await_schedule: Option<AwaitSchedule>,
-    /// Identifier the worker has claimed and not yet settled. Removing its
-    /// entry does not stop the post, so `status` still counts it as queued.
+    /// Claim token of the attempt the worker has not yet settled. Removing the
+    /// entry does not stop the post, so `status` reports the removal as pending.
     pub(super) in_flight: Option<String>,
     #[cfg(test)]
     pub(super) projection_builds: u64,

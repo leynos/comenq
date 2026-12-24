@@ -178,7 +178,7 @@ where
     pub fn del(&self, id: &str) -> Result<(), QueueError<R::Error>> {
         let id = parse_id(id)?;
         self.find_required(&id)?;
-        self.repository.remove(&id)?;
+        self.repository.remove(&id, self.clock.unix_now())?;
         Ok(())
     }
 

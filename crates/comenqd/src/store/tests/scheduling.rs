@@ -163,7 +163,7 @@ proptest! {
                     expected.push(id);
                 }
                 _ => {
-                    store.del(&id).expect("delete entry");
+                    store.del(&id, 1_000).expect("delete entry");
                     expected.remove(index);
                 }
             }

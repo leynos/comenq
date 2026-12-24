@@ -4,8 +4,7 @@
 //! ordering key for `bump`, `bust`, and `del`. `<queue_path>/last_post` and
 //! `<queue_path>/last_attempt` preserve successful-post and failed-post timing
 //! across daemon restarts. `<queue_path>/history.jsonl` records each posting
-//! attempt for the `hist` operation; `await-deletions` records reused IDs whose
-//! latest pending lifetime was deleted before it posted.
+//! attempt for the `hist` operation; `await-deletions` records each removed request.
 //!
 //! The store holds no in-memory state; callers serialize mutations. It writes
 //! temporary siblings and renames them so entries are never half-written.
@@ -171,6 +170,9 @@ pub struct QueueStore {
     /// Removal-record count below which the next pruning pass is skipped,
     /// shared so that only one pass runs at a time.
     prune_floor: Arc<Mutex<usize>>,
+    /// Held to replace or unlink a removal record, so pruning cannot unlink
+    /// one recorded since it looked.
+    record_lock: Arc<Mutex<()>>,
 }
 
 impl QueueStore {
@@ -188,12 +190,12 @@ impl QueueStore {
             completion_path: queue_path.join(COMPLETION_FILE),
             history_path: queue_path.join(HISTORY_FILE),
             prune_floor: Arc::default(),
+            record_lock: Arc::default(),
         };
         store.reconcile_completion()?;
         store.validate_existing_limits()?;
         store.reclaim_claims()?;
         store.reconcile_await_deletions()?;
-        store.prune_removal_records();
         Ok(store)
     }
 
@@ -289,6 +291,7 @@ mod await_deletions;
 mod bounds;
 mod completion;
 mod history;
+mod removal_retention;
 mod repository;
 mod scheduling;
 pub(crate) use scheduling::store_error_from_queue;

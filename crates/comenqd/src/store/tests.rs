@@ -157,14 +157,14 @@ fn del_removes_entry() {
     let store = open_store(&dir);
     let a = store.put(request("a"), &immediate(0), 1000).expect("put a");
     let b = store.put(request("b"), &immediate(0), 1001).expect("put b");
-    store.del(&a.id).expect("del a");
+    store.del(&a.id, 1_000).expect("del a");
     assert_eq!(ids(&store), vec![b.id]);
 }
 
 #[rstest]
 #[case::bump(|store: &QueueStore| store.bump("deadbeef"))]
 #[case::bust(|store: &QueueStore| store.bust("deadbeef"))]
-#[case::del(|store: &QueueStore| store.del("deadbeef"))]
+#[case::del(|store: &QueueStore| store.del("deadbeef", 1_000))]
 fn unknown_ids_are_rejected(#[case] op: fn(&QueueStore) -> super::Result<()>) {
     let dir = TempDir::new().expect("tempdir");
     let store = open_store(&dir);
@@ -266,7 +266,7 @@ fn unsafe_stored_identifiers_are_skipped_without_path_traversal() {
 
     assert!(store.entries().expect("list entries").is_empty());
     assert!(matches!(
-        store.del("../../outside"),
+        store.del("../../outside", 1_000),
         Err(StoreError::InvalidId(id)) if id == "../../outside"
     ));
 }
@@ -282,3 +282,4 @@ mod await_lookup;
 mod legacy_limits;
 
 mod removal_records;
+mod removal_retention_props;

@@ -1,10 +1,13 @@
 //! Retention of the records that tell a removed request from an unknown one.
 
 use super::*;
-use crate::store::AwaitState;
+use crate::config::Config;
+use crate::queue::SharedQueue;
 use crate::store::history::HistoryRecord;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
+use test_support::temp_config;
 
 fn record_path(dir: &TempDir, id: &str) -> PathBuf {
     dir.path().join("await-deletions").join(id)
@@ -19,13 +22,16 @@ fn write_records(dir: &TempDir, count: usize) {
     for number in 0..count {
         let path = record_path(dir, &identifier(number));
         fs::write(&path, br#"{"incarnation":"gone"}"#).expect("write record");
-        let removed_at = UNIX_EPOCH + Duration::from_secs(1_000 + number as u64);
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .and_then(|file| file.set_modified(removed_at))
-            .expect("date record");
+        set_modified(&path, 1_000 + number as u64, 0);
     }
+}
+
+fn set_modified(path: &std::path::Path, seconds: u64, nanos: u32) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(UNIX_EPOCH + Duration::new(seconds, nanos)))
+        .expect("date record");
 }
 
 fn kept(store: &QueueStore, count: usize) -> Vec<usize> {
@@ -117,7 +123,7 @@ fn an_earlier_daemon_accepts_a_new_record() {
     let store = open_store(&dir);
 
     store
-        .write_await_deletion(&entry("1a2b3c4d"))
+        .write_await_deletion(&entry("1a2b3c4d"), 1_000)
         .expect("record removal");
 
     let bytes = fs::read(record_path(&dir, "1a2b3c4d")).expect("read record");
@@ -128,32 +134,62 @@ fn an_earlier_daemon_accepts_a_new_record() {
 }
 
 #[rstest]
-#[case::within(2, true)]
-#[case::beyond(1, false)]
-fn a_recent_lookup_reads_only_the_newest_records(#[case] limit: usize, #[case] found: bool) {
+fn opening_the_queue_prunes_an_overfull_record_directory() {
     let dir = TempDir::new().expect("tempdir");
-    let store = open_store(&dir);
-    record_post(&store, "00000001");
-    record_post(&store, "00000002");
+    let config = Config::from(temp_config(&dir).with_cooldown(0));
+    let records = config.queue_path.join("await-deletions");
+    fs::create_dir_all(&records).expect("record directory");
+    let count = 4_096 + 256 + 1;
+    for number in 0..count {
+        fs::write(records.join(identifier(number)), b"{}").expect("record");
+    }
 
-    let state = store
-        .resolve_recent_completion("00000001", limit)
-        .expect("lookup");
+    SharedQueue::open(Arc::new(config)).expect("open");
 
-    assert_eq!(matches!(state, AwaitState::Posted { .. }), found);
+    assert_eq!(fs::read_dir(&records).expect("list").count(), 4_096);
 }
 
+/// A removal that lands between selection and unlinking must survive, even
+/// when it reuses the identifier within the same second and the post between
+/// them is missing from the pass's view of history.
 #[rstest]
-fn opening_existing_data_prunes_an_overfull_record_directory() {
+#[case::removed_again(false)]
+#[case::posted_then_removed_again(true)]
+fn a_record_replaced_during_a_pass_survives(#[case] posted: bool) {
     let dir = TempDir::new().expect("tempdir");
-    drop(open_store(&dir));
-    let count = 4_096 + 256 + 1;
-    write_records(&dir, count);
-
     let store = open_store(&dir);
+    write_records(&dir, 4);
+    let selection = store
+        .select_expired(2, 2)
+        .expect("select")
+        .expect("over the limit");
+    if posted {
+        record_post(&store, &identifier(0));
+    }
+    fs::write(
+        record_path(&dir, &identifier(0)),
+        br#"{"incarnation":"newer"}"#,
+    )
+    .expect("replace");
+    set_modified(&record_path(&dir, &identifier(0)), 1_000, 0);
 
-    assert_eq!(
-        kept(&store, count),
-        (count - 4_096..count).collect::<Vec<_>>()
-    );
+    store.remove_expired(selection).expect("remove");
+
+    assert_eq!(kept(&store, 4), vec![0, 2, 3]);
+}
+
+/// Removal times are whole seconds, so the files' own times order ties.
+#[rstest]
+fn records_removed_in_the_same_second_are_ordered_by_file_time() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = open_store(&dir);
+    for (number, nanos) in [(0, 300), (1, 100), (2, 200)] {
+        let path = record_path(&dir, &identifier(number));
+        fs::write(&path, br#"{"incarnation":"gone","removed_at":1000}"#).expect("write");
+        set_modified(&path, 1_000, nanos);
+    }
+
+    store.prune_await_deletions(2, 0).expect("prune");
+
+    assert_eq!(kept(&store, 3), vec![0, 2]);
 }
