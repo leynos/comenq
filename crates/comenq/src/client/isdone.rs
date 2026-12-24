@@ -18,6 +18,22 @@ const UNSUPPORTED_STATUS: &str = "invalid request: unknown variant `status`";
 ///
 /// Every command except `isdone` reports [`CommandOutcome::Finished`];
 /// `isdone` reports [`CommandOutcome::StillQueued`] while the request waits.
+///
+/// # Exit statuses
+///
+/// This is the whole mapping from a command's result to the process exit
+/// status. [`CommandOutcome::exit_code`] gives the first two rows and
+/// [`Command::error_exit_code`](crate::Command::error_exit_code) the last two.
+///
+/// | Result                   | `isdone` | Other commands |
+/// | ------------------------ | -------- | -------------- |
+/// | finished                 | 0        | 0              |
+/// | still queued             | 1        | not reported   |
+/// | error                    | 2        | 1              |
+/// | runtime failed to start  | 2        | 1              |
+///
+/// A command line that does not parse never reaches a command: it exits 2
+/// whatever was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandOutcome {
     /// The command did what was asked; for `isdone`, the request completed.
@@ -27,7 +43,8 @@ pub enum CommandOutcome {
 }
 
 impl CommandOutcome {
-    /// Process exit status: 0 when finished, 1 when still queued.
+    /// Exit status of a command that did not fail, as tabled on
+    /// [`CommandOutcome`].
     ///
     /// # Examples
     ///
@@ -91,6 +108,22 @@ fn state_from(response: Response) -> Result<RequestState, ClientError> {
     }
 }
 
+/// Ask the daemon once where `id` stands.
+async fn query_state(candidates: &[PathBuf], id: &str) -> Result<RequestState, ClientError> {
+    let request = Request::Status { id: id.to_owned() };
+    state_from(transact(candidates, &request).await?)
+}
+
+/// Print the line for `state` and report the outcome it maps to.
+fn render_state(
+    state: RequestState,
+    writer: &mut impl Write,
+) -> Result<CommandOutcome, ClientError> {
+    let (line, outcome) = report(state)?;
+    let _ = write_line(writer, &line)?;
+    Ok(outcome)
+}
+
 /// Ask the daemon once where `id` stands and print the answer.
 ///
 /// Nothing is printed when the answer cannot be determined.
@@ -113,8 +146,5 @@ pub async fn isdone_with_writer(
     id: &str,
     stdout: &mut impl Write,
 ) -> Result<CommandOutcome, ClientError> {
-    let request = Request::Status { id: id.to_owned() };
-    let (line, outcome) = report(state_from(transact(candidates, &request).await?)?)?;
-    let _ = write_line(stdout, &line)?;
-    Ok(outcome)
+    render_state(query_state(candidates, id).await?, stdout)
 }

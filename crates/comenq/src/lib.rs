@@ -203,10 +203,8 @@ fn parse_await_id(id: &str) -> Result<String, String> {
 }
 
 impl Command {
-    /// Process exit status when the command fails.
-    ///
-    /// `isdone` reserves 1 for "still queued", so its errors exit with 2;
-    /// every other command exits with 1.
+    /// Process exit status when the command fails, as tabled on
+    /// [`CommandOutcome`].
     ///
     /// # Examples
     ///

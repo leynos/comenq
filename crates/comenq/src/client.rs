@@ -152,56 +152,47 @@ async fn run_with_os_env(
     env: &dyn Env,
     os_env: &dyn OsEnv,
 ) -> Result<CommandOutcome, ClientError> {
-    let candidates = args.socket_candidates_with_os_env(env, os_env);
-    if let Command::Isdone { id } = &args.command {
-        return isdone_with_writer(&candidates, id, &mut std::io::stdout()).await;
-    }
-    if let Command::Await { id } = &args.command {
-        await_with_writers(
-            &candidates,
-            id,
-            &mut std::io::stdout(),
-            &mut std::io::stderr(),
-        )
-        .await?;
-        return Ok(CommandOutcome::Finished);
-    }
-    if let Command::Hist { limit } = &args.command {
-        run_history_pages(&candidates, *limit, |history, now| {
-            let stdout = std::io::stdout();
-            render_history_reply(history, now, &mut stdout.lock())
-        })
-        .await?;
-        return Ok(CommandOutcome::Finished);
-    }
-    let response = transact(&candidates, &args.command.to_request()).await?;
-    let stdout = std::io::stdout();
-    render_reply(&args.command, response, unix_now(), &mut stdout.lock())?;
-    Ok(CommandOutcome::Finished)
+    let (mut stdout, mut stderr) = (std::io::stdout(), std::io::stderr());
+    dispatch(args, env, os_env, &mut stdout, &mut stderr).await
 }
 
-/// Execute the parsed command and render its result through `writer`.
+/// The one route from a parsed command to the daemon and back to the caller's
+/// writers.
 ///
 /// A closed output pipe stops rendering successfully so commands can be used
 /// in pipelines whose downstream consumer exits early.
+async fn dispatch(
+    args: Args,
+    env: &dyn Env,
+    os_env: &dyn OsEnv,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Result<CommandOutcome, ClientError> {
+    let candidates = args.socket_candidates_with_os_env(env, os_env);
+    match &args.command {
+        Command::Isdone { id } => return isdone_with_writer(&candidates, id, stdout).await,
+        Command::Await { id } => await_with_writers(&candidates, id, stdout, stderr).await?,
+        Command::Hist { limit } => {
+            run_history_pages(&candidates, *limit, |history, now| {
+                render_history_reply(history, now, stdout)
+            })
+            .await?;
+        }
+        command => {
+            let response = transact(&candidates, &command.to_request()).await?;
+            render_reply(command, response, unix_now(), stdout)?;
+        }
+    }
+    Ok(CommandOutcome::Finished)
+}
+
+/// [`dispatch`] with the process environment and `writer` for standard output.
 #[cfg(test)]
 async fn run_with_writer<W: Write>(args: Args, writer: &mut W) -> Result<(), ClientError> {
-    let candidates = args.socket_candidates();
-    if let Command::Isdone { id } = &args.command {
-        return isdone_with_writer(&candidates, id, writer).await.map(drop);
-    }
-    if let Command::Await { id } = &args.command {
-        return await_with_writers(&candidates, id, writer, &mut std::io::sink()).await;
-    }
-    if let Command::Hist { limit } = &args.command {
-        return run_history_pages(&candidates, *limit, |history, now| {
-            render_history_reply(history, now, writer)
-        })
-        .await;
-    }
-    let request = args.command.to_request();
-    let response = transact(&candidates, &request).await?;
-    render_reply(&args.command, response, unix_now(), writer)
+    let sink = &mut std::io::sink();
+    dispatch(args, &DefaultEnv, &DefaultOsEnv, writer, sink)
+        .await
+        .map(drop)
 }
 
 /// Follow `hist` cursors until the snapshot is exhausted.
