@@ -175,8 +175,8 @@ pub struct QueueStore {
     /// shared so that only one pass runs at a time.
     prune_floor: Arc<Mutex<usize>>,
     /// Held to replace or unlink a removal record, so pruning cannot unlink
-    /// one recorded since it looked.
-    record_lock: Arc<Mutex<()>>,
+    /// one recorded since it looked. Guards the last sequence number given.
+    record_lock: Arc<Mutex<u64>>,
 }
 
 impl QueueStore {
@@ -200,6 +200,7 @@ impl QueueStore {
         store.validate_existing_limits()?;
         store.reclaim_claims()?;
         store.reconcile_await_deletions()?;
+        store.resume_record_sequence()?;
         Ok(store)
     }
 
