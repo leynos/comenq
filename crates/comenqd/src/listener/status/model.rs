@@ -1,5 +1,9 @@
 //! `request_state` against a small model over generated queue histories.
+//!
+//! Generated sequences of puts, attempts, removals and restarts check that no
+//! order of events gives a wrong answer that the named cases miss.
 
+use super::tests::outcome;
 use crate::config::Config;
 use crate::listener::protocol::dispatch_request;
 use crate::queue::SharedQueue;
@@ -154,7 +158,7 @@ impl World {
             .as_ref()
             .map_or("", |token| token.as_str());
         self.queue
-            .release_attempt(entry.id.as_str(), token, refused)
+            .release_attempt(entry.id.as_str(), token, outcome(refused))
             .await?;
         self.end_attempt(refused);
         Ok(())

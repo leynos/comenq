@@ -1,4 +1,7 @@
 //! The retention rule over generated records.
+//!
+//! It runs a pass over generated records and compares the survivors with a model,
+//! catching combinations the named cases leave out.
 
 use super::*;
 use crate::store::history::HistoryRecord;

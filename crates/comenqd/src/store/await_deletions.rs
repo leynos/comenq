@@ -86,7 +86,17 @@ pub(crate) struct Removal {
 }
 
 /// Proof that the record lock is held, required to replace or unlink a record.
-pub(super) type RecordGuard<'a> = MutexGuard<'a, u64>;
+pub(super) type RecordGuard<'a> = MutexGuard<'a, Records>;
+
+/// What the record lock guards.
+#[derive(Debug, Default)]
+pub(super) struct Records {
+    /// The last sequence number given.
+    last_sequence: u64,
+    /// Identifier of the post under way: from its claim until its success is in
+    /// history, or until no success can arrive.
+    pub(super) posting: Option<String>,
+}
 
 impl QueueStore {
     /// Check whether the latest queue lifetime was deleted without posting.
@@ -121,8 +131,19 @@ impl QueueStore {
                 Err(_) => tracing::warn!(%id, "Keeping an unparsable removal record"),
             }
         }
-        *self.lock_records() = highest;
+        self.lock_records().last_sequence = highest;
         Ok(())
+    }
+
+    /// Note that a post for `id` is under way, so its records are not pruned.
+    pub(crate) fn post_started(&self, id: &str) {
+        self.lock_records().posting = Some(id.to_owned());
+    }
+
+    /// Note that no further success can arrive from the post under way: it is
+    /// in history, or it failed, or its worker is gone.
+    pub(crate) fn post_ended(&self) {
+        self.lock_records().posting = None;
     }
 
     /// Read `id`'s removal record, failing rather than guessing when it
@@ -143,17 +164,17 @@ impl QueueStore {
 
     /// Record a deletion before removing its entry so stale successes stay hidden.
     pub(super) fn write_await_deletion(&self, entry: &StoredEntry, removed_at: u64) -> Result<()> {
-        let mut last = self.lock_records();
+        let mut records = self.lock_records();
         // Counting one removal at a time cannot exhaust a u64.
-        *last = last.saturating_add(1);
+        records.last_sequence = records.last_sequence.saturating_add(1);
         let record = AwaitDeletionRecord {
             incarnation: entry.incarnation.clone(),
-            sequence: Some(*last),
+            sequence: Some(records.last_sequence),
             removed_at: Some(removed_at),
             attempt: entry.claim_token.clone(),
             unconfirmed: entry.may_have_posted(),
         };
-        self.write_record(&last, &entry.id, &record)
+        self.write_record(&records, &entry.id, &record)
     }
 
     fn write_record(

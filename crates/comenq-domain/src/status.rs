@@ -3,19 +3,19 @@
 //! The rule is pure. Reading the queue, the posting history and the removal
 //! records, and deciding what to do when one of them cannot be read, belong to
 //! the adapter.
+//!
+//! The daemon calls it to answer a status request, so that the precedence
+//! between queue, history and removal record can be tested without a store.
 
-/// What is on record about an identifier's removal.
+/// What the removal record of an identifier says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum RemovalRecord {
-    /// No removal is on record.
-    #[default]
-    Absent,
-    /// Removed, with every attempt refused or none made.
-    Plain,
-    /// Removed after an attempt that may have created the comment.
-    Unconfirmed,
-    /// Removed during a posting attempt that has not been refused.
-    PostInProgress,
+pub struct RemovalFacts {
+    /// An attempt open at removal has not since been refused.
+    pub attempt_unsettled: bool,
+    /// That attempt is still running.
+    pub attempt_running: bool,
+    /// An attempt before it may have created the comment.
+    pub unconfirmed: bool,
 }
 
 /// A successful post on record.
@@ -32,10 +32,8 @@ pub struct StatusFacts {
     pub pending_eta: Option<u64>,
     /// The recorded successful post, when there is one.
     pub posted: Option<PostedFact>,
-    /// The removal record.
-    pub removal: RemovalRecord,
-    /// Whether the attempt open at removal is still running.
-    pub attempt_running: bool,
+    /// The removal record, when there is one.
+    pub removal: Option<RemovalFacts>,
 }
 
 /// Where a request stands.
@@ -64,15 +62,16 @@ pub enum RequestStatus {
 /// Decide where a request stands.
 ///
 /// A pending entry wins over everything, then a recorded post, then the
-/// removal record.
+/// removal record. An attempt still running is reported before the doubt left
+/// by an earlier one, because it may yet be accepted.
 ///
 /// # Examples
 ///
 /// ```
-/// use comenq_domain::{RemovalRecord, RequestStatus, StatusFacts, request_status};
+/// use comenq_domain::{RemovalFacts, RequestStatus, StatusFacts, request_status};
 ///
 /// let facts = StatusFacts {
-///     removal: RemovalRecord::Plain,
+///     removal: Some(RemovalFacts::default()),
 ///     ..StatusFacts::default()
 /// };
 /// assert_eq!(request_status(facts), RequestStatus::Removed);
@@ -86,11 +85,13 @@ pub fn request_status(facts: StatusFacts) -> RequestStatus {
         return RequestStatus::Posted { comment_url };
     }
     match facts.removal {
-        RemovalRecord::Absent => RequestStatus::Unknown,
-        RemovalRecord::Plain => RequestStatus::Removed,
-        RemovalRecord::PostInProgress if facts.attempt_running => RequestStatus::RemovalPending,
-        RemovalRecord::PostInProgress | RemovalRecord::Unconfirmed => {
+        None => RequestStatus::Unknown,
+        Some(record) if record.attempt_unsettled && record.attempt_running => {
+            RequestStatus::RemovalPending
+        }
+        Some(record) if record.attempt_unsettled || record.unconfirmed => {
             RequestStatus::RemovedUnconfirmed
         }
+        Some(_) => RequestStatus::Removed,
     }
 }

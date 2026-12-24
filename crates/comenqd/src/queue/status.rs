@@ -3,10 +3,12 @@
 //! This module gathers the facts; `comenq_domain::request_status` decides. The
 //! posting history is scanned outside the queue lock, which is why the lookup
 //! is not a `QueueRepository` operation run by the queue service.
+//!
+//! The listener calls it for `status` requests.
 
 use super::{AwaitError, AwaitOutcome, SharedQueue};
-use crate::store::{Removal, StoreError};
-use comenq_domain::{PostedFact, RemovalRecord, RequestStatus, StatusFacts, request_status};
+use crate::store::StoreError;
+use comenq_domain::{PostedFact, RemovalFacts, RequestStatus, StatusFacts, request_status};
 
 impl SharedQueue {
     /// Report where `id` stands.
@@ -58,22 +60,13 @@ impl SharedQueue {
     async fn removal_facts(&self, id: String) -> Result<StatusFacts, AwaitError> {
         self.with_state("request_state", move |state| {
             let record = state.store.removal_record(&id)?;
-            let attempt_running = record.as_ref().is_some_and(|removal| {
-                removal.attempt.is_some() && removal.attempt == state.in_flight
+            let removal = record.map(|record| RemovalFacts {
+                attempt_unsettled: record.attempt.is_some(),
+                attempt_running: record.attempt.is_some() && record.attempt == state.in_flight,
+                unconfirmed: record.unconfirmed,
             });
-            let removal = match record {
-                None => RemovalRecord::Absent,
-                Some(Removal {
-                    attempt: Some(_), ..
-                }) => RemovalRecord::PostInProgress,
-                Some(Removal {
-                    unconfirmed: true, ..
-                }) => RemovalRecord::Unconfirmed,
-                Some(_) => RemovalRecord::Plain,
-            };
             Ok(StatusFacts {
                 removal,
-                attempt_running,
                 ..StatusFacts::default()
             })
         })

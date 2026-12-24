@@ -184,8 +184,8 @@ pub struct QueueStore {
     /// shared so that only one pass runs at a time.
     prune_floor: Arc<Mutex<usize>>,
     /// Held to replace or unlink a removal record, so pruning cannot unlink
-    /// one recorded since it looked. Guards the last sequence number given.
-    record_lock: Arc<Mutex<u64>>,
+    /// one recorded since it looked, or one a post under way may need.
+    record_lock: Arc<Mutex<await_deletions::Records>>,
 }
 
 impl QueueStore {
@@ -302,7 +302,6 @@ fn is_valid_id(id: &str) -> bool {
 mod await_lookup;
 pub(crate) use await_lookup::{AwaitCursor, AwaitState};
 mod await_deletions;
-pub(crate) use await_deletions::Removal;
 mod bounds;
 mod completion;
 mod history;

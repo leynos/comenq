@@ -1,4 +1,7 @@
 //! Socket candidate selection for the daemon client.
+//!
+//! Every client command connects through it, so that they all try the same
+//! sockets in the same order.
 
 use super::ClientError;
 use std::path::PathBuf;

@@ -129,7 +129,7 @@ impl QueueStore {
     }
 
     /// Capture the current history length as the start boundary for a new wait.
-    fn history_end(&self) -> Result<u64> {
+    pub(super) fn history_end(&self) -> Result<u64> {
         match fs::metadata(&self.history_path) {
             Ok(metadata) => Ok(metadata.len()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),

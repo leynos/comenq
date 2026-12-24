@@ -6,6 +6,7 @@
 
 use crate::config::Config;
 use crate::metrics;
+use comenq_domain::AttemptOutcome;
 use comenq_lib::CommentRequest;
 use octocrab::Octocrab;
 use std::time::Duration;
@@ -24,14 +25,18 @@ pub(super) enum PostCommentError {
 }
 
 impl PostCommentError {
-    /// Whether GitHub answered that it did not create the comment.
-    ///
-    /// A timeout, a lost connection or a server error leaves that in doubt.
-    pub(super) fn is_refusal(&self) -> bool {
-        matches!(
-            self,
-            Self::Api(octocrab::Error::GitHub { source, .. }) if source.status_code.is_client_error()
-        )
+    /// How the attempt ended: refused only if GitHub answered that it did not
+    /// create the comment. A timeout, a lost connection or a server error
+    /// leaves that in doubt.
+    pub(super) fn outcome(&self) -> AttemptOutcome {
+        match self {
+            Self::Api(octocrab::Error::GitHub { source, .. })
+                if source.status_code.is_client_error() =>
+            {
+                AttemptOutcome::Refused
+            }
+            _ => AttemptOutcome::InDoubt,
+        }
     }
 }
 

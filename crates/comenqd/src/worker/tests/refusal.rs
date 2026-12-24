@@ -1,4 +1,7 @@
 //! A request removed during its post is reported by how the attempt ended.
+//!
+//! They drive the delivery worker against a stand-in GitHub, so the mapping from
+//! each HTTP failure to a status is covered end to end.
 
 use super::*;
 use crate::worker::delivery::deliver_entry;

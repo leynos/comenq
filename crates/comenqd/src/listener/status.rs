@@ -3,6 +3,8 @@
 //! Unlike `await`, this takes no waiter permit: the connection is read,
 //! answered and closed under the same deadlines as every other one-shot
 //! request, so polling cannot crowd out waiting clients.
+//!
+//! The request dispatcher calls it for `comenq isdone`.
 
 use crate::queue::SharedQueue;
 use comenq_domain::RequestStatus;

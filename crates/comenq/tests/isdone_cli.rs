@@ -1,4 +1,7 @@
 //! Exercise `isdone` exit codes through the production command-line binary.
+//!
+//! Only a real process shows the exit status a script sees, including when the
+//! runtime cannot start.
 
 use comenq_lib::protocol::{Request, RequestState, Response};
 use rstest::rstest;

@@ -1,8 +1,12 @@
 //! One-shot status answers through the real connection handler.
+//!
+//! They send requests as the client does, so they cover dispatch, the queue and
+//! the store together.
 
 use crate::config::Config;
 use crate::listener::{connection::handle_client_with_control, protocol::dispatch_request};
 use crate::queue::SharedQueue;
+use comenq_domain::AttemptOutcome;
 use comenq_lib::{
     CommentRequest,
     protocol::{AwaitEvent, Request, RequestState, Response},
@@ -14,6 +18,15 @@ use test_support::temp_config;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::{Semaphore, watch};
+
+/// The outcome of an attempt that did not post.
+pub(super) fn outcome(refused: bool) -> AttemptOutcome {
+    if refused {
+        AttemptOutcome::Refused
+    } else {
+        AttemptOutcome::InDoubt
+    }
+}
 
 const URL: &str = "https://github.com/o/r/issues/1#issuecomment-1";
 

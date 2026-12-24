@@ -1,4 +1,6 @@
 //! When removal records are pruned outside of opening the queue.
+//!
+//! `del` calls it, so that records stay bounded without the client waiting.
 
 use super::SharedQueue;
 
@@ -17,3 +19,6 @@ impl SharedQueue {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

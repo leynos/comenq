@@ -171,6 +171,8 @@ impl QueueStore {
     /// earlier worker that used this still-open store.
     pub(crate) fn recover_worker_state(&self) -> Result<()> {
         self.reconcile_completion()?;
+        // The earlier worker is gone, and whatever it journalled is in.
+        self.post_ended();
         self.reclaim_claims()
     }
 }

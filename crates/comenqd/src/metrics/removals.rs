@@ -1,4 +1,7 @@
 //! Metrics for removal records and the passes that prune them.
+//!
+//! The store calls these around pruning, so that an operator can see records
+//! accumulating or passes failing.
 
 use metrics::{counter, gauge};
 

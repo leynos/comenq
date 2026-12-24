@@ -1,4 +1,7 @@
 //! Retention of the records that tell a removed request from an unknown one.
+//!
+//! Each case is a way pruning could drop a record still needed, which would make
+//! `isdone` or `await` report the wrong request.
 
 use super::*;
 use crate::config::Config;
@@ -165,7 +168,13 @@ fn a_record_replaced_during_a_pass_survives(#[case] posted: bool) {
 
     store.remove_expired(selection).expect("remove");
 
-    assert_eq!(kept(&store, 4), vec![0, 2, 3]);
+    // A post since the selection ends the pass before it unlinks anything.
+    let survivors = if posted {
+        vec![0, 1, 2, 3]
+    } else {
+        vec![0, 2, 3]
+    };
+    assert_eq!(kept(&store, 4), survivors);
 }
 
 fn remove(store: &QueueStore, id: &str, removed_at: u64) {

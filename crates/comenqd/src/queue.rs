@@ -199,6 +199,8 @@ impl SharedQueue {
                     && entry.claim_token.is_some()
                 {
                     state.in_flight = entry.claim_token.as_ref().map(|t| t.as_str().to_owned());
+                    // Before the lock is released, so before any removal.
+                    state.store.post_started(entry.id.as_str());
                 }
                 due
             })

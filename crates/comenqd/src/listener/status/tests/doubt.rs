@@ -1,4 +1,7 @@
 //! Doubt left by one attempt outlives it.
+//!
+//! A wrong plain `removed` would tell a script no comment exists, so each way
+//! doubt is carried forward has a case.
 
 use super::*;
 
@@ -13,7 +16,7 @@ async fn attempt(queue: &SharedQueue, refused: bool) -> anyhow::Result<()> {
         .as_ref()
         .map_or("", |token| token.as_str());
     queue
-        .release_attempt(entry.id.as_str(), token, refused)
+        .release_attempt(entry.id.as_str(), token, outcome(refused))
         .await?;
     Ok(())
 }

@@ -1,4 +1,7 @@
 //! `isdone` state-to-outcome mapping and one-shot transport behaviour.
+//!
+//! They run against a stand-in socket, to pin what scripts depend on: the line
+//! printed and the exit status for each reply.
 
 use super::super::isdone::report;
 use super::super::{ClientError, CommandOutcome, run_with_writer};

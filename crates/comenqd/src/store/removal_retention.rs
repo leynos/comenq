@@ -3,7 +3,11 @@
 //! Which records may go is the domain's [`expired_records`]. This module
 //! gathers the facts it asks for and unlinks what it names. A pass selects
 //! without the queue lock, then unlinks each record only if it is still the
-//! one selected.
+//! one selected, no post for its identifier is under way and history has not
+//! grown since the pass read it.
+//!
+//! The queue calls it when it opens and after `del`, to bound the records kept
+//! for `isdone` and `await`.
 
 use super::await_deletions::{AwaitDeletionRecord, remove_if_present};
 use super::{QueueStore, Result, history, is_valid_id};
@@ -37,6 +41,8 @@ fn sequence_of(bytes: &[u8]) -> Option<u64> {
 pub(super) struct Selection {
     pub(super) expired: Vec<Expired>,
     records: usize,
+    /// Length of the history the selection was made against.
+    history_end: u64,
 }
 
 impl QueueStore {
@@ -82,7 +88,7 @@ impl QueueStore {
 
     /// [`prune_pausing`](Self::prune_pausing) with no pause and a chosen slack.
     #[cfg(test)]
-    pub(super) fn prune_await_deletions(&self, keep: usize, slack: usize) -> Result<Option<usize>> {
+    pub(crate) fn prune_await_deletions(&self, keep: usize, slack: usize) -> Result<Option<usize>> {
         self.prune_pausing(keep, slack, || {})
     }
 
@@ -92,7 +98,7 @@ impl QueueStore {
     /// After a pass, even one that could drop nothing, the next waits for
     /// `slack` more records, so the history scan is not repeated on every
     /// removal.
-    fn prune_pausing(
+    pub(crate) fn prune_pausing(
         &self,
         keep: usize,
         slack: usize,
@@ -108,8 +114,11 @@ impl QueueStore {
         };
         let records = selection.records;
         pause();
-        let remaining = self.remove_expired(selection)?;
-        *floor = remaining.saturating_add(slack);
+        let (remaining, finished) = self.remove_expired(selection)?;
+        // A pass cut short leaves the floor, so the next one is not put off.
+        if finished {
+            *floor = remaining.saturating_add(slack);
+        }
         let removed = records.saturating_sub(remaining);
         if removed > 0 {
             tracing::debug!(removed, remaining, "Pruned removal records");
@@ -127,7 +136,10 @@ impl QueueStore {
         if ids.len() <= threshold {
             return Ok(None);
         }
+        // Measured before the scan, so that anything it may have missed shows.
+        let history_end = self.history_end()?;
         let hiding = history::completed_ids(&self.history_path, &ids)?;
+        let posting = self.lock_records().posting.clone();
         let mut candidates = Vec::with_capacity(ids.len());
         for id in &ids {
             // A read failure fails the pass rather than passing for a record
@@ -138,6 +150,7 @@ impl QueueStore {
             candidates.push(RemovalCandidate {
                 sequence: sequence_of(&bytes),
                 hides_earlier_post: hiding.contains(id),
+                post_in_flight: posting.as_ref() == Some(id),
                 record: Expired {
                     id: id.clone(),
                     bytes,
@@ -147,25 +160,43 @@ impl QueueStore {
         Ok(Some(Selection {
             expired: expired_records(candidates, keep),
             records: ids.len(),
+            history_end,
         }))
     }
 
-    /// Unlink the selected records and report how many remain.
+    /// Unlink the selected records, reporting how many remain and whether the
+    /// pass got through them all.
     ///
-    /// Each is read again under the record lock and unlinked only if it is
-    /// unchanged, so a removal recorded since the selection survives.
-    pub(super) fn remove_expired(&self, selection: Selection) -> Result<usize> {
+    /// Each is decided again under the record lock. It is unlinked only if it
+    /// is unchanged, so a removal recorded since the selection survives, and no
+    /// post for it is under way. If history has grown, a success the selection
+    /// did not see may be in it, so the pass stops; posts are far apart, and a
+    /// later pass decides.
+    pub(super) fn remove_expired(&self, selection: Selection) -> Result<(usize, bool)> {
         let mut remaining = selection.records;
+        let mut finished = true;
         for expired in selection.expired {
-            let _held = self.lock_records();
+            let held = self.lock_records();
+            // A completion appends before it clears the mark, so one that is
+            // no longer marked shows here.
+            if self.history_end()? != selection.history_end {
+                finished = false;
+                break;
+            }
+            let now = RemovalCandidate {
+                record: (),
+                sequence: None,
+                hides_earlier_post: false,
+                post_in_flight: held.posting.as_ref() == Some(&expired.id),
+            };
             let current = self.record_file(&expired.id)?;
-            if current.as_ref() == Some(&expired.bytes) {
+            if now.may_go() && current.as_ref() == Some(&expired.bytes) {
                 remove_if_present(&self.await_deletion_path(&expired.id)?)?;
                 remaining -= 1;
             }
         }
         fs::File::open(&self.await_deletions_dir)?.sync_all()?;
-        Ok(remaining)
+        Ok((remaining, finished))
     }
 
     pub(super) fn removal_record_ids(&self) -> Result<HashSet<String>> {

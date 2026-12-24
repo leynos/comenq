@@ -217,6 +217,15 @@ pub struct NewEntry {
     pub comment: Comment,
 }
 
+/// How a posting attempt that did not post ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttemptOutcome {
+    /// GitHub answered that it did not create the comment.
+    Refused,
+    /// Nothing showed that the comment was not created.
+    InDoubt,
+}
+
 /// A queue entry as stored and later returned by a repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedEntry {
@@ -246,6 +255,13 @@ impl QueuedEntry {
     #[must_use]
     pub fn is_claimed(&self) -> bool {
         self.claim_token.is_some()
+    }
+
+    /// Release the claim of an attempt that did not post. Doubt it leaves
+    /// stays with the entry; a later refusal does not clear it.
+    pub fn end_attempt(&mut self, outcome: AttemptOutcome) {
+        self.claim_token = None;
+        self.unconfirmed |= outcome == AttemptOutcome::InDoubt;
     }
 
     /// Drop the claim a stopped worker left, reporting whether there was one.

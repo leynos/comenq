@@ -1,4 +1,7 @@
 //! `isdone`, the real binary against a real listener and queue.
+//!
+//! It checks that the two programs agree on the wire, which the stand-in socket
+//! of the transport tests cannot.
 
 use comenqd::config::Config;
 use comenqd::daemon::{SharedQueue, listener::run_listener};

@@ -4,6 +4,9 @@
 //! without occupying an `await` place or changing the queue. The result
 //! distinguishes "completed", "still queued" and (through [`ClientError`])
 //! "could not tell", which the binary maps to exit statuses 0, 1 and 2.
+//!
+//! The command dispatch calls it for scripts that poll, which must not block as
+//! `await` does.
 
 use super::{ClientError, transact, write_line};
 use crate::output::{render_remaining, terminal_safe};

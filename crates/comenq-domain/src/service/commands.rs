@@ -4,6 +4,7 @@
 //! atomic writes and completion journalling to the repository port.
 
 use crate::error::QueueError;
+use crate::model::AttemptOutcome;
 use crate::model::{
     ClaimToken, Comment, Completion, EntryId, EntryLifetime, NewEntry, QueuedEntry, ScheduledEntry,
 };
@@ -200,30 +201,22 @@ where
         id: &str,
         claim_token: &str,
     ) -> Result<ReleaseOutcome, QueueError<R::Error>> {
-        self.end_claim(id, claim_token, false)
+        self.end_attempt(id, claim_token, AttemptOutcome::Refused)
     }
 
-    /// Release a claim whose attempt may have created the comment.
-    ///
-    /// As [`release_claim`](Self::release_claim), but the entry is left marked
+    /// Release the claim of an attempt that did not post, as
+    /// [`release_claim`](Self::release_claim) does for a refused one. An
+    /// attempt [in doubt](AttemptOutcome::InDoubt) leaves the entry
     /// [`unconfirmed`](QueuedEntry::unconfirmed).
     ///
     /// # Errors
     ///
     /// As [`release_claim`](Self::release_claim).
-    pub fn release_unconfirmed(
+    pub fn end_attempt(
         &self,
         id: &str,
         claim_token: &str,
-    ) -> Result<ReleaseOutcome, QueueError<R::Error>> {
-        self.end_claim(id, claim_token, true)
-    }
-
-    fn end_claim(
-        &self,
-        id: &str,
-        claim_token: &str,
-        unconfirmed: bool,
+        outcome: AttemptOutcome,
     ) -> Result<ReleaseOutcome, QueueError<R::Error>> {
         let id = parse_id(id)?;
         let now = self.clock.unix_now();
@@ -235,8 +228,7 @@ where
         }
         let attempted_at = self.repository.last_attempt()?.unwrap_or(0).max(now);
         self.repository.record_attempt(attempted_at)?;
-        entry.claim_token = None;
-        entry.unconfirmed |= unconfirmed;
+        entry.end_attempt(outcome);
         self.repository.save(&entry)?;
         Ok(ReleaseOutcome::Released)
     }
