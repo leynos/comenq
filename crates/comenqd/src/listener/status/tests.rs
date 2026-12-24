@@ -169,3 +169,65 @@ async fn rapid_polls_leave_waiters_their_places() {
         );
     }
 }
+
+/// How a post that was in flight when its entry was removed turns out.
+#[derive(Clone, Copy)]
+enum PostEnd {
+    Accepted,
+    Refused,
+}
+
+#[rstest]
+#[case::accepted(PostEnd::Accepted, posted())]
+#[case::refused(PostEnd::Refused, RequestState::Removed)]
+#[tokio::test]
+async fn removing_an_entry_being_posted_stays_queued_until_the_attempt_ends(
+    #[case] end: PostEnd,
+    #[case] state: RequestState,
+) {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let id = put(&queue, "in flight").await.expect("put");
+    let claimed = queue.claim_next_due_domain().await.expect("claim");
+    let entry = claimed.expect("due").entry;
+    queue.del(&id).await.expect("del");
+
+    assert_eq!(
+        ask(&queue, &id).await.expect("ask"),
+        Response::status(RequestState::Queued { eta_seconds: 0 })
+    );
+
+    match end {
+        PostEnd::Accepted => queue
+            .complete_entry(&entry, "hash", Some(URL.into()))
+            .await
+            .expect("complete"),
+        PostEnd::Refused => {
+            let token = entry.claim_token.as_ref().expect("claimed");
+            queue
+                .release_claim(&id, token.as_str())
+                .await
+                .expect("release");
+        }
+    }
+    assert_eq!(
+        ask(&queue, &id).await.expect("ask"),
+        Response::status(state)
+    );
+}
+
+#[tokio::test]
+async fn after_a_restart_no_post_is_in_flight_so_the_removal_stands() {
+    let dir = TempDir::new().expect("tempdir");
+    let queue = open(&dir).expect("queue");
+    let id = put(&queue, "interrupted").await.expect("put");
+    queue.claim_next_due_domain().await.expect("claim");
+    queue.del(&id).await.expect("del");
+
+    let reopened = open(&dir).expect("reopened");
+
+    assert_eq!(
+        ask(&reopened, &id).await.expect("ask"),
+        Response::status(RequestState::Removed)
+    );
+}

@@ -1,13 +1,27 @@
-//! Durable tombstones that keep deleted identifier lifetimes from exposing old URLs.
+//! Durable records of removed requests.
+//!
+//! One file per identifier, written before its entry is removed and holding no
+//! comment text. It keeps a deleted identifier lifetime from exposing an older
+//! URL, and tells `status` that the request was removed rather than never
+//! queued. The file's modification time is the time of removal. Only the
+//! newest records are kept, plus any that still hide an earlier post.
 
-use super::{QueueStore, Result, StoreError, StoredEntry, is_valid_id};
+use super::{QueueStore, Result, StoreError, StoredEntry, history, is_valid_id};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Sub-directory holding deletion markers for deterministic identifiers.
 pub(super) const AWAIT_DELETIONS_DIR: &str = "await-deletions";
+
+/// Removal records retained by pruning.
+const MAX_REMOVAL_RECORDS: usize = 4096;
+/// Records allowed beyond the retained number before pruning runs, so that the
+/// history scan it needs happens once in this many removals.
+const REMOVAL_RECORD_SLACK: usize = 256;
 
 /// Remove the deletion marker at `path` if it exists.
 ///
@@ -124,6 +138,53 @@ impl QueueStore {
             removed_marker |= remove_marker_if_present(&path)?;
         }
         Ok(removed_marker)
+    }
+
+    /// Prune removal records, logging rather than failing: the removal or
+    /// startup that triggered it has already succeeded.
+    pub(super) fn prune_removal_records(&self) {
+        if let Err(error) = self.prune_await_deletions(MAX_REMOVAL_RECORDS, REMOVAL_RECORD_SLACK) {
+            tracing::warn!(
+                error_kind = error.category(),
+                "Failed to prune removal records"
+            );
+        }
+    }
+
+    /// Once more than `keep + slack` records exist, drop all but the newest
+    /// `keep`, sparing any whose identifier has a success in history.
+    ///
+    /// Dropping such a record would let an older URL be reported for a reused
+    /// identifier.
+    pub(super) fn prune_await_deletions(&self, keep: usize, slack: usize) -> Result<()> {
+        let names = fs::read_dir(&self.await_deletions_dir)?
+            .map(|file| file.map(|file| file.file_name()))
+            .collect::<io::Result<Vec<_>>>()?;
+        // Temporary siblings of a half-written record are not identifiers.
+        let ids: Vec<String> = names
+            .into_iter()
+            .filter_map(|name| name.into_string().ok())
+            .filter(|name| is_valid_id(name))
+            .collect();
+        if ids.len() <= keep.saturating_add(slack) {
+            return Ok(());
+        }
+        let mut dated = ids
+            .into_iter()
+            .map(|id| Ok((self.removed_at(&id)?, id)))
+            .collect::<Result<Vec<_>>>()?;
+        dated.sort_unstable_by(|left, right| right.cmp(left));
+        let excess: HashSet<String> = dated.into_iter().skip(keep).map(|(_, id)| id).collect();
+        let hiding = history::completed_ids(&self.history_path, &excess)?;
+        for id in excess.difference(&hiding) {
+            fs::remove_file(self.await_deletion_path(id)?)?;
+        }
+        fs::File::open(&self.await_deletions_dir)?.sync_all()?;
+        Ok(())
+    }
+
+    fn removed_at(&self, id: &str) -> Result<SystemTime> {
+        Ok(fs::metadata(self.await_deletion_path(id)?)?.modified()?)
     }
 
     /// Resolve an identifier's durable deletion marker path.

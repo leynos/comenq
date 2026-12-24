@@ -183,9 +183,17 @@ impl SharedQueue {
 
     /// Claim the due entry as a domain value while holding the store lock.
     pub(crate) async fn claim_next_due_domain(&self) -> QueueResult<Option<ScheduledEntry>> {
+        let (clock, sampler, policy) = self.service_ports();
         let result = self
-            .with_service("claim_next_due", |store, clock, sampler, policy| {
-                service(store, clock, sampler, policy).claim_next_due()
+            .with_state("claim_next_due", move |state| {
+                let store = &state.store;
+                let due = service(store, clock.as_ref(), sampler.as_ref(), policy).claim_next_due();
+                if let Ok(Some(ScheduledEntry { entry, .. })) = &due
+                    && entry.claim_token.is_some()
+                {
+                    state.in_flight = Some(entry.id.as_str().to_owned());
+                }
+                due
             })
             .await;
         if matches!(&result, Ok(Some(scheduled)) if scheduled.eta_seconds == 0) {
@@ -196,8 +204,11 @@ impl SharedQueue {
 
     /// Reconcile interrupted completion and release claims from a prior worker.
     pub(crate) async fn recover_worker_state(&self) -> StoreResult<()> {
-        self.with_store("recover_worker_state", QueueStore::recover_worker_state)
-            .await?;
+        self.with_state("recover_worker_state", |state| {
+            state.in_flight = None;
+            state.store.recover_worker_state()
+        })
+        .await?;
         self.update_queue_gauges().await;
         Ok(())
     }
@@ -227,9 +238,19 @@ impl SharedQueue {
     ) -> QueueResult<()> {
         let entry = entry.clone();
         let token_hash = token_hash.to_owned();
+        let (clock, sampler, policy) = self.service_ports();
         let result = self
-            .with_service("complete", move |store, clock, sampler, policy| {
-                service(store, clock, sampler, policy).complete(entry, token_hash, comment_url)
+            .with_state("complete", move |state| {
+                let store = &state.store;
+                let done = service(store, clock.as_ref(), sampler.as_ref(), policy).complete(
+                    entry,
+                    token_hash,
+                    comment_url,
+                );
+                if done.is_ok() {
+                    state.in_flight = None;
+                }
+                done
             })
             .await;
         if result.is_ok() {
@@ -245,9 +266,16 @@ impl SharedQueue {
     pub async fn release_claim(&self, id: &str, claim_token: &str) -> StoreResult<()> {
         let id = id.to_owned();
         let claim_token = claim_token.to_owned();
+        let (clock, sampler, policy) = self.service_ports();
         let result = self
-            .with_service("release_claim", move |store, clock, sampler, policy| {
-                service(store, clock, sampler, policy).release_claim(&id, &claim_token)
+            .with_state("release_claim", move |state| {
+                let store = &state.store;
+                let released = service(store, clock.as_ref(), sampler.as_ref(), policy)
+                    .release_claim(&id, &claim_token);
+                if released.is_ok() {
+                    state.in_flight = None;
+                }
+                released
             })
             .await;
         if result.is_ok() {

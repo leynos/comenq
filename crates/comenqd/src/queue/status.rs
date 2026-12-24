@@ -1,6 +1,7 @@
 //! One-shot question: where does a request stand right now?
 
 use super::{AwaitError, AwaitOutcome, SharedQueue};
+use crate::store::StoreError;
 use comenq_lib::protocol::RequestState;
 
 impl SharedQueue {
@@ -39,19 +40,22 @@ impl SharedQueue {
         }
     }
 
-    /// Tell a removed request from one the daemon knows nothing about.
+    /// Say where a request with neither an entry nor a recorded post stands:
+    /// still being posted, removed, or unknown.
     async fn absent_state(&self, id: &str) -> Result<RequestState, AwaitError> {
         let id = super::parse_entry_id(id).map_err(|_| AwaitError::InvalidIdentifier)?;
-        let removed = self
-            .with_store("request_state", move |store| {
-                store.await_lifetime_was_deleted(id.as_str())
+        self.with_state("request_state", move |state| {
+            if state.in_flight.as_deref() == Some(id.as_str()) {
+                return Ok(RequestState::Queued { eta_seconds: 0 });
+            }
+            let removed = state.store.await_lifetime_was_deleted(id.as_str())?;
+            Ok(if removed {
+                RequestState::Removed
+            } else {
+                RequestState::Unknown
             })
-            .await
-            .map_err(|error| AwaitError::QueueLookup(error.category()))?;
-        Ok(if removed {
-            RequestState::Removed
-        } else {
-            RequestState::Unknown
         })
+        .await
+        .map_err(|error: StoreError| AwaitError::QueueLookup(error.category()))
     }
 }

@@ -280,3 +280,5 @@ mod await_lifetimes;
 mod await_lookup;
 
 mod legacy_limits;
+
+mod removal_records;

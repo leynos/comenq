@@ -3,6 +3,7 @@
 //! The store owns durable attempt records and file positions; protocol adapters
 //! convert records to wire types and decide how many fit in a response.
 
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
@@ -309,6 +310,20 @@ fn contains_attempt(path: &Path, attempt_id: &str, search_from: u64) -> Result<b
 
 fn invalid_position() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "history cursor is invalid")
+}
+
+/// Return those of `ids` that have a successful attempt on record.
+pub(super) fn completed_ids(path: &Path, ids: &HashSet<String>) -> Result<HashSet<String>> {
+    let mut found = HashSet::new();
+    if let Some((mut file, end)) = open_history_snapshot(path, true)? {
+        recent::scan_reverse(path, &mut file, end, 0, |_, record| {
+            if record.success && ids.contains(&record.id) {
+                found.insert(record.id.clone());
+            }
+            found.len() == ids.len()
+        })?;
+    }
+    Ok(found)
 }
 
 /// Find the newest success, excluding attempts from older incarnations.

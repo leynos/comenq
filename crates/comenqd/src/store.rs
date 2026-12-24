@@ -188,6 +188,7 @@ impl QueueStore {
         store.validate_existing_limits()?;
         store.reclaim_claims()?;
         store.reconcile_await_deletions()?;
+        store.prune_removal_records();
         Ok(store)
     }
 

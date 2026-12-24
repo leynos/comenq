@@ -13,6 +13,9 @@ use std::time::Instant;
 pub(super) struct QueueState {
     pub(super) store: QueueStore,
     pub(super) await_schedule: Option<AwaitSchedule>,
+    /// Identifier the worker has claimed and not yet settled. Removing its
+    /// entry does not stop the post, so `status` still counts it as queued.
+    pub(super) in_flight: Option<String>,
     #[cfg(test)]
     pub(super) projection_builds: u64,
 }
@@ -31,6 +34,7 @@ impl QueueState {
         Self {
             store,
             await_schedule: None,
+            in_flight: None,
             #[cfg(test)]
             projection_builds: 0,
         }
@@ -86,6 +90,17 @@ impl SharedQueue {
     {
         self.with_state(operation, move |state| work(&state.store))
             .await
+    }
+
+    /// Owned copies of the domain ports, for work moved to a blocking task.
+    pub(super) fn service_ports(
+        &self,
+    ) -> (Arc<dyn UnixClock>, Arc<dyn FlutterSampler>, QueuePolicy) {
+        (
+            Arc::clone(&self.clock),
+            Arc::clone(&self.flutter_sampler),
+            self.policy,
+        )
     }
 
     /// Run synchronous work while holding the queue lock and domain ports.
