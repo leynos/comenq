@@ -166,3 +166,10 @@ and macOS, simplifying installation and improving security and maintainability.
 - [x] 7.2.3. Document the command, output, exit behaviour and retry semantics.
 
   Cover the README, man page, user guide and design document.
+
+- [x] 7.2.4. Add `comenq isdone <id>`, a one-shot, non-waiting check whether a
+  request has completed.
+
+  Exit 0 when posted or removed, 1 while queued, and 2 when the state cannot be
+  determined, so polling loops and automation predicates can tell "not yet"
+  from "could not tell".

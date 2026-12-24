@@ -64,6 +64,12 @@ pub enum ClientError {
     /// The daemon's reply did not match the request.
     #[error("unexpected reply from daemon")]
     UnexpectedResponse,
+    /// `isdone` only: the daemon does not answer `status` requests.
+    #[error("comenqd is too old for isdone; update the daemon to match this client")]
+    DaemonOutdated,
+    /// `isdone` only: the identifier is neither queued nor on record.
+    #[error("unknown identifier: never queued, or completed too long ago for the daemon to tell")]
+    UnknownRequest,
     /// Writing the command result to standard output failed.
     #[error("failed to write command output: {0}")]
     Output(#[source] std::io::Error),

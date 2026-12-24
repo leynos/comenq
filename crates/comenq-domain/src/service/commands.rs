@@ -4,6 +4,7 @@
 //! atomic writes and completion journalling to the repository port.
 
 use crate::error::QueueError;
+use crate::model::AttemptOutcome;
 use crate::model::{
     ClaimToken, Comment, Completion, EntryId, EntryLifetime, NewEntry, QueuedEntry, ScheduledEntry,
 };
@@ -69,6 +70,7 @@ where
                     .saturating_add(flutter_seconds)
             },
             claim_token: None,
+            unconfirmed: false,
             comment: request.comment.clone(),
         };
         ordered.push(provisional.clone());
@@ -178,7 +180,7 @@ where
     pub fn del(&self, id: &str) -> Result<(), QueueError<R::Error>> {
         let id = parse_id(id)?;
         self.find_required(&id)?;
-        self.repository.remove(&id)?;
+        self.repository.remove(&id, self.clock.unix_now())?;
         Ok(())
     }
 
@@ -199,6 +201,23 @@ where
         id: &str,
         claim_token: &str,
     ) -> Result<ReleaseOutcome, QueueError<R::Error>> {
+        self.end_attempt(id, claim_token, AttemptOutcome::Refused)
+    }
+
+    /// Release the claim of an attempt that did not post, as
+    /// [`release_claim`](Self::release_claim) does for a refused one. An
+    /// attempt [in doubt](AttemptOutcome::InDoubt) leaves the entry
+    /// [`unconfirmed`](QueuedEntry::unconfirmed).
+    ///
+    /// # Errors
+    ///
+    /// As [`release_claim`](Self::release_claim).
+    pub fn end_attempt(
+        &self,
+        id: &str,
+        claim_token: &str,
+        outcome: AttemptOutcome,
+    ) -> Result<ReleaseOutcome, QueueError<R::Error>> {
         let id = parse_id(id)?;
         let now = self.clock.unix_now();
         let Some(mut entry) = self.repository.find(&id)? else {
@@ -209,7 +228,7 @@ where
         }
         let attempted_at = self.repository.last_attempt()?.unwrap_or(0).max(now);
         self.repository.record_attempt(attempted_at)?;
-        entry.claim_token = None;
+        entry.end_attempt(outcome);
         self.repository.save(&entry)?;
         Ok(ReleaseOutcome::Released)
     }

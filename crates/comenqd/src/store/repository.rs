@@ -40,6 +40,7 @@ impl QueueRepository for QueueStore {
             enqueued_at: entry.enqueued_at,
             not_before: entry.not_before,
             claim_token: None,
+            unconfirmed: Some(false),
             request: request_from_comment(&entry.comment),
         };
         self.write_entry(&stored)?;
@@ -50,9 +51,9 @@ impl QueueRepository for QueueStore {
         self.write_entry(&stored_from_queued(entry))
     }
 
-    fn remove(&self, id: &EntryId) -> Result<()> {
+    fn remove(&self, id: &EntryId, removed_at: u64) -> Result<()> {
         let entry = QueueStore::find(self, id.as_str())?;
-        self.write_await_deletion(&entry)?;
+        self.write_await_deletion(&entry, removed_at)?;
         fs::remove_file(self.entry_path(id.as_str())?)?;
         Ok(())
     }

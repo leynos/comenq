@@ -1,5 +1,5 @@
 //! Serialization round-trip tests for the client-daemon protocol.
-use super::{HistoryCursor, HistoryEntry, PendingEntry, Request, Response};
+use super::{HistoryCursor, HistoryEntry, PendingEntry, Request, RequestState, Response};
 use crate::CommentRequest;
 
 fn sample_entry() -> PendingEntry {
@@ -181,5 +181,28 @@ fn await_request_round_trip() -> Result<(), serde_json::Error> {
     assert_eq!(bytes, br#"{"op":"await","id":"1a2b3c4d"}"#);
     let decoded: Request = serde_json::from_slice(&bytes)?;
     assert_eq!(decoded, request);
+    Ok(())
+}
+
+#[test]
+fn status_request_round_trip() -> Result<(), serde_json::Error> {
+    let request = Request::Status {
+        id: "1a2b3c4d".into(),
+    };
+    let bytes = serde_json::to_vec(&request)?;
+    assert_eq!(bytes, br#"{"op":"status","id":"1a2b3c4d"}"#);
+    assert_eq!(serde_json::from_slice::<Request>(&bytes)?, request);
+    Ok(())
+}
+
+#[test]
+fn status_replies_leave_other_replies_unchanged() -> Result<(), serde_json::Error> {
+    assert_eq!(serde_json::to_vec(&Response::ok())?, br#"{"outcome":"ok"}"#);
+    assert_eq!(
+        serde_json::to_vec(&Response::status(RequestState::Posted {
+            comment_url: None
+        }))?,
+        br#"{"outcome":"ok","status":{"state":"posted","comment_url":null}}"#
+    );
     Ok(())
 }

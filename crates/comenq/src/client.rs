@@ -12,60 +12,28 @@ use mockable::{DefaultEnv, Env};
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::UnixStream,
-};
-use tracing::{debug, warn};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::os_env::{DefaultOsEnv, EnvOsString, OsEnv};
 use crate::output::{render_entry, render_history as render_history_line, render_put};
 use crate::{Args, Command};
 
 mod await_stream;
+mod connect;
 mod error;
+mod isdone;
+mod reply;
 #[doc(hidden)]
 pub use await_stream::await_with_writers;
+use connect::connect_first;
 pub use error::ClientError;
+pub use isdone::CommandOutcome;
+#[doc(hidden)]
+pub use isdone::isdone_with_writer;
+use reply::{Payload, payload};
 
 /// Maximum time to wait for a complete daemon reply.
 const CLIENT_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Connect to the first candidate socket that accepts a connection.
-///
-/// A daemon that exits without unlinking its socket leaves a stale file
-/// behind; connecting to it fails (typically `ECONNREFUSED`), and the next
-/// candidate is tried, so a stale user socket never shadows a healthy
-/// system daemon. The last connection error is returned when every
-/// candidate fails.
-#[tracing::instrument(skip(candidates), fields(candidate_count = candidates.len()))]
-async fn connect_first(candidates: &[PathBuf]) -> Result<UnixStream, ClientError> {
-    let mut last_error: Option<std::io::Error> = None;
-    for (index, candidate) in candidates.iter().enumerate() {
-        let attempt = index + 1;
-        debug!(attempt, socket = %candidate.display(), "probing socket candidate");
-        match UnixStream::connect(candidate).await {
-            Ok(stream) => {
-                debug!(attempt, socket = %candidate.display(), "socket candidate selected");
-                return Ok(stream);
-            }
-            Err(error) => {
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-                ) {
-                    debug!(attempt, socket = %candidate.display(), error_kind = ?error.kind(), error = %error, "socket candidate unavailable");
-                } else {
-                    warn!(attempt, socket = %candidate.display(), error_kind = ?error.kind(), error = %error, "socket candidate failed");
-                }
-                last_error = Some(error);
-            }
-        }
-    }
-    Err(ClientError::Connect(last_error.unwrap_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, "no socket candidates to try")
-    })))
-}
 
 /// Send `request` to the first reachable candidate and parse its bounded reply.
 async fn transact(candidates: &[PathBuf], request: &Request) -> Result<Response, ClientError> {
@@ -123,7 +91,33 @@ async fn transact_with_timeout(
 /// # Ok(())
 /// # }
 /// ```
+///
+/// For `isdone`, a request that is still queued also returns `Ok(())`; call
+/// [`execute`] to tell that apart from a finished one.
 pub async fn run(args: Args) -> Result<(), ClientError> {
+    execute(args).await.map(drop)
+}
+
+/// Execute the parsed command and report whether it finished or is still queued.
+///
+/// The binary maps the outcome to its exit status: see
+/// [`CommandOutcome::exit_code`] and [`Command::error_exit_code`].
+///
+/// # Examples
+///
+/// ```no_run
+/// # use comenq::{Args, Command, execute};
+/// # use std::path::PathBuf;
+/// # async fn try_run() -> Result<(), comenq::ClientError> {
+/// let args = Args {
+///     socket: Some(PathBuf::from("/tmp/comenq.sock")),
+///     command: Command::Isdone { id: "1a2b3c4d".into() },
+/// };
+/// let outcome = execute(args).await?;
+/// std::process::exit(outcome.exit_code().into());
+/// # }
+/// ```
+pub async fn execute(args: Args) -> Result<CommandOutcome, ClientError> {
     run_with_os_env(args, &DefaultEnv, &DefaultOsEnv).await
 }
 
@@ -148,53 +142,59 @@ pub async fn run(args: Args) -> Result<(), ClientError> {
 /// # }
 /// ```
 pub async fn run_with_env(args: Args, env: &dyn Env) -> Result<(), ClientError> {
-    run_with_os_env(args, env, &EnvOsString::new(env)).await
+    run_with_os_env(args, env, &EnvOsString::new(env))
+        .await
+        .map(drop)
 }
 
 /// Execute a parsed command using both the injected Unicode and OS-string
 /// environment providers.
-async fn run_with_os_env(args: Args, env: &dyn Env, os_env: &dyn OsEnv) -> Result<(), ClientError> {
-    let candidates = args.socket_candidates_with_os_env(env, os_env);
-    if let Command::Await { id } = &args.command {
-        return await_with_writers(
-            &candidates,
-            id,
-            &mut std::io::stdout(),
-            &mut std::io::stderr(),
-        )
-        .await;
-    }
-    if let Command::Hist { limit } = &args.command {
-        return run_history_pages(&candidates, *limit, |history, now| {
-            let stdout = std::io::stdout();
-            render_history_reply(history, now, &mut stdout.lock())
-        })
-        .await;
-    }
-    let response = transact(&candidates, &args.command.to_request()).await?;
-    let stdout = std::io::stdout();
-    render_reply(&args.command, response, unix_now(), &mut stdout.lock())
+async fn run_with_os_env(
+    args: Args,
+    env: &dyn Env,
+    os_env: &dyn OsEnv,
+) -> Result<CommandOutcome, ClientError> {
+    let (mut stdout, mut stderr) = (std::io::stdout(), std::io::stderr());
+    dispatch(args, env, os_env, &mut stdout, &mut stderr).await
 }
 
-/// Execute the parsed command and render its result through `writer`.
+/// The one route from a parsed command to the daemon and back to the caller's
+/// writers.
 ///
 /// A closed output pipe stops rendering successfully so commands can be used
 /// in pipelines whose downstream consumer exits early.
+async fn dispatch(
+    args: Args,
+    env: &dyn Env,
+    os_env: &dyn OsEnv,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Result<CommandOutcome, ClientError> {
+    let candidates = args.socket_candidates_with_os_env(env, os_env);
+    match &args.command {
+        Command::Isdone { id } => return isdone_with_writer(&candidates, id, stdout).await,
+        Command::Await { id } => await_with_writers(&candidates, id, stdout, stderr).await?,
+        Command::Hist { limit } => {
+            run_history_pages(&candidates, *limit, |history, now| {
+                render_history_reply(history, now, stdout)
+            })
+            .await?;
+        }
+        command => {
+            let response = transact(&candidates, &command.to_request()).await?;
+            render_reply(command, response, unix_now(), stdout)?;
+        }
+    }
+    Ok(CommandOutcome::Finished)
+}
+
+/// [`dispatch`] with the process environment and `writer` for standard output.
 #[cfg(test)]
 async fn run_with_writer<W: Write>(args: Args, writer: &mut W) -> Result<(), ClientError> {
-    let candidates = args.socket_candidates();
-    if let Command::Await { id } = &args.command {
-        return await_with_writers(&candidates, id, writer, &mut std::io::sink()).await;
-    }
-    if let Command::Hist { limit } = &args.command {
-        return run_history_pages(&candidates, *limit, |history, now| {
-            render_history_reply(history, now, writer)
-        })
-        .await;
-    }
-    let request = args.command.to_request();
-    let response = transact(&candidates, &request).await?;
-    render_reply(&args.command, response, unix_now(), writer)
+    let sink = &mut std::io::sink();
+    dispatch(args, &DefaultEnv, &DefaultOsEnv, writer, sink)
+        .await
+        .map(drop)
 }
 
 /// Follow `hist` cursors until the snapshot is exhausted.
@@ -217,15 +217,12 @@ async fn run_history_pages(
             cursor,
         };
         let response = transact(candidates, &request).await?;
-        let (history, next_cursor) = match response {
-            Response::Error { message } => return Err(ClientError::Daemon(message)),
-            Response::Ok {
-                entry: None,
-                entries: None,
-                history: Some(history),
-                next_cursor,
-            } => (history, next_cursor),
-            _ => return Err(ClientError::UnexpectedResponse),
+        let Payload::History {
+            records: history,
+            next_cursor,
+        } = payload(response)?
+        else {
+            return Err(ClientError::UnexpectedResponse);
         };
         if !history.is_empty() {
             found_records = true;
@@ -254,45 +251,34 @@ fn render_reply<W: Write>(
     now: u64,
     writer: &mut W,
 ) -> Result<(), ClientError> {
-    let (entry, entries, history) = match response {
-        Response::Error { message } => return Err(ClientError::Daemon(message)),
-        Response::Ok {
-            entry,
-            entries,
-            history,
-            ..
-        } => (entry, entries, history),
-    };
-    render_response(command, entry, entries, history, now, writer)
+    render_response(command, payload(response)?, now, writer)
 }
 
-/// Render a response whose shape has already been checked against `command`.
+/// Render the payload, if it is the one `command` asks for.
 fn render_response<W: Write>(
     command: &Command,
-    entry: Option<comenq_lib::protocol::PendingEntry>,
-    entries: Option<Vec<comenq_lib::protocol::PendingEntry>>,
-    history: Option<Vec<HistoryEntry>>,
+    payload: Payload,
     now: u64,
     writer: &mut W,
 ) -> Result<(), ClientError> {
-    match (command, entry, entries, history) {
-        (Command::Put { .. }, Some(entry), None, None) => {
+    match (command, payload) {
+        (Command::Put { .. }, Payload::Entry(entry)) => {
             let _ = write_line(writer, &render_put(&entry))?;
         }
-        (Command::List, None, Some(entries), None) => {
+        (Command::List, Payload::Entries(entries)) => {
             render_list_reply(entries, writer)?;
         }
-        (Command::Bump { id }, None, None, None) => {
+        (Command::Bump { id }, Payload::Nothing) => {
             let _ = write_line(writer, &format!("Moved {id} to the head of the queue."))?;
         }
-        (Command::Bust { id }, None, None, None) => {
+        (Command::Bust { id }, Payload::Nothing) => {
             let _ = write_line(writer, &format!("Moved {id} to the tail of the queue."))?;
         }
-        (Command::Del { id }, None, None, None) => {
+        (Command::Del { id }, Payload::Nothing) => {
             let _ = write_line(writer, &format!("Removed {id} from the queue."))?;
         }
-        (Command::Hist { .. }, None, None, Some(history)) => {
-            render_history_reply(&history, now, writer)?;
+        (Command::Hist { .. }, Payload::History { records, .. }) => {
+            render_history_reply(&records, now, writer)?;
         }
         _ => return Err(ClientError::UnexpectedResponse),
     }

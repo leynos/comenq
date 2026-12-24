@@ -83,6 +83,8 @@ impl QueueStore {
             return Ok(());
         };
         self.append_completion_history(history, record.history_offset.unwrap_or(0))?;
+        // Only now: a pass must see the mark or the success, never neither.
+        self.post_ended();
         self.clear_await_deletion(&record.id, &history.incarnation)
     }
 

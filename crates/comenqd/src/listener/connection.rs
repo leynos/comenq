@@ -178,6 +178,7 @@ fn request_operation(request: &Request) -> &'static str {
         Request::Bust { .. } => "bust",
         Request::Del { .. } => "del",
         Request::Hist { .. } => "hist",
+        Request::Status { .. } => "status",
         Request::Await { .. } => "await",
     }
 }

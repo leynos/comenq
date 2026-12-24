@@ -57,8 +57,9 @@ fn legacy_entry_near_its_size_limit_can_migrate_and_then_be_claimed() {
     let entry = store.put(request(""), &immediate(0), 1000).expect("put");
     let mut legacy = legacy(&entry);
     let empty_bytes = serde_json::to_vec_pretty(&legacy).expect("encode").len();
-    // Reserve the worst-case order and claim growth, plus the new UUID field.
-    let body_bytes = MAX_ENTRY_BYTES as usize - empty_bytes - 19 - 34 - 57;
+    // Reserve the worst-case order and claim growth, plus the new UUID and
+    // `unconfirmed` fields.
+    let body_bytes = MAX_ENTRY_BYTES as usize - empty_bytes - 19 - 34 - 57 - 23;
     legacy.request.body = "x".repeat(body_bytes);
     let path = dir
         .path()

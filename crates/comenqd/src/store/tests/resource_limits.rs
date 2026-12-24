@@ -2,9 +2,7 @@
 
 use super::{StoreError, immediate, open_store, request};
 use crate::store::MAX_QUEUE_ENTRIES;
-use crate::store::bounds::{
-    ENTRY_MUTATION_HEADROOM_BYTES, MAX_ENTRY_BYTES, MAX_QUEUE_BYTES, entry_headroom,
-};
+use crate::store::bounds::{MAX_ENTRY_BYTES, MAX_QUEUE_BYTES, entry_headroom};
 use crate::store::{QueueStore, StoredEntry};
 use comenq_lib::CommentRequest;
 use std::fs::{self, OpenOptions};
@@ -21,6 +19,7 @@ fn entry(request: CommentRequest, order: i64, enqueued_at: u64) -> StoredEntry {
         enqueued_at,
         not_before: 0,
         claim_token: None,
+        unconfirmed: Some(false),
         incarnation: uuid::Uuid::new_v4().to_string(),
         request,
     }
@@ -45,8 +44,9 @@ fn write_entry(entries_dir: &Path, entry: &StoredEntry) -> u64 {
 fn write_padding(entries_dir: &Path, used: u64, requested: u64, final_count: usize, extra: u64) {
     // The sparse padding record exceeds MAX_ENTRY_BYTES and has no mutation
     // headroom; reserve for the other existing records and the candidate put.
-    let headroom = u64::try_from(final_count.saturating_sub(1)).expect("entry count fits u64")
-        * ENTRY_MUTATION_HEADROOM_BYTES;
+    let each = entry_headroom(&entry(request("any"), 0, 0));
+    let headroom =
+        u64::try_from(final_count.saturating_sub(1)).expect("entry count fits u64") * each;
     let padding = MAX_QUEUE_BYTES - used - requested - headroom + extra;
     write_sparse_file(&entries_dir.join("padding.json"), padding);
 }

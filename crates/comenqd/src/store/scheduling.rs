@@ -10,7 +10,9 @@ use comenq_lib::CommentRequest;
 use uuid::Uuid;
 
 use super::{PutOptions, QueueStore, Result, StoreError, StoredEntry};
-use crate::queue::convert::{comment_from_request, stored_schedule};
+use crate::queue::convert::{
+    comment_from_request, queued_from_stored, stored_from_queued, stored_schedule,
+};
 
 /// Clock fixed at the instant supplied by a synchronous store operation.
 #[derive(Debug, Clone, Copy)]
@@ -142,16 +144,18 @@ impl QueueStore {
     }
 
     /// Remove the identified entry from the queue.
-    pub fn del(&self, id: &str) -> Result<()> {
-        domain_service(self, 0, 0, 0)
+    pub fn del(&self, id: &str, removed_at: u64) -> Result<()> {
+        domain_service(self, removed_at, 0, 0)
             .del(id)
             .map_err(store_error_from_queue)
     }
 
     /// Clear interrupted claims and assign stable lifetimes to legacy entries.
     pub(super) fn reclaim_claims(&self) -> Result<()> {
-        for mut entry in self.entries()? {
-            let was_claimed = entry.claim_token.take().is_some();
+        for entry in self.entries()? {
+            let mut queued = queued_from_stored(entry)?;
+            let was_claimed = queued.abandon_claim();
+            let mut entry = stored_from_queued(&queued);
             let needs_incarnation = entry.incarnation.is_empty();
             if needs_incarnation {
                 entry.incarnation = Uuid::new_v4().to_string();
@@ -167,6 +171,8 @@ impl QueueStore {
     /// earlier worker that used this still-open store.
     pub(crate) fn recover_worker_state(&self) -> Result<()> {
         self.reconcile_completion()?;
+        // The earlier worker is gone, and whatever it journalled is in.
+        self.post_ended();
         self.reclaim_claims()
     }
 }

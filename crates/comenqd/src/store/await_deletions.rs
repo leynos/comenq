@@ -1,10 +1,18 @@
-//! Durable tombstones that keep deleted identifier lifetimes from exposing old URLs.
+//! Durable records of removed requests.
+//!
+//! One file per identifier, written before its entry is removed and holding no
+//! comment text. It keeps a deleted identifier lifetime from exposing an older
+//! URL, and tells `status` that the request was removed rather than never
+//! queued. Each is numbered in the order of removal; records from earlier
+//! releases have no number and are kept. Of the numbered ones only the newest
+//! are kept, plus any that still hide an earlier post.
 
 use super::{QueueStore, Result, StoreError, StoredEntry, is_valid_id};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
 
 /// Sub-directory holding deletion markers for deterministic identifiers.
 pub(super) const AWAIT_DELETIONS_DIR: &str = "await-deletions";
@@ -26,6 +34,14 @@ fn remove_marker_if_present(path: &std::path::Path) -> Result<bool> {
     }
 }
 
+/// Remove a file that a completed post may already have removed.
+pub(super) fn remove_if_present(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Delete a marker and sync its parent directory.
 ///
 /// The parent sync makes the removal durable: a marker resurrected by a crash
@@ -41,8 +57,45 @@ fn remove_marker_durably(path: &Path) -> Result<()> {
 
 /// Incarnation hidden by the latest successful deletion of an entry.
 #[derive(Debug, Deserialize, Serialize)]
-struct AwaitDeletionRecord {
+pub(super) struct AwaitDeletionRecord {
     incarnation: String,
+    /// Place in the order of removals; absent from records written by earlier
+    /// releases, which also ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) sequence: Option<u64>,
+    /// Unix time of removal; absent from records written by earlier releases,
+    /// which also ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) removed_at: Option<u64>,
+    /// Claim token of the posting attempt open at removal, cleared when that
+    /// attempt is refused. Earlier releases ignore it too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attempt: Option<String>,
+    /// Copied from the entry: an earlier attempt may have created the comment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unconfirmed: bool,
+}
+
+/// What a readable removal record says.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Removal {
+    /// Claim token of an attempt open at removal and not since refused.
+    pub(crate) attempt: Option<String>,
+    /// Whether an attempt before that one may have created the comment.
+    pub(crate) unconfirmed: bool,
+}
+
+/// Proof that the record lock is held, required to replace or unlink a record.
+pub(super) type RecordGuard<'a> = MutexGuard<'a, Records>;
+
+/// What the record lock guards.
+#[derive(Debug, Default)]
+pub(super) struct Records {
+    /// The last sequence number given.
+    last_sequence: u64,
+    /// Identifier of the post under way: from its claim until its success is in
+    /// history, or until no success can arrive.
+    pub(super) posting: Option<String>,
 }
 
 impl QueueStore {
@@ -55,16 +108,107 @@ impl QueueStore {
         }
     }
 
+    /// Exclude other replacements and unlinks of removal records.
+    pub(super) fn lock_records(&self) -> RecordGuard<'_> {
+        // A panic leaves the number valid: at worst one is skipped.
+        self.record_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Carry on numbering above every record on disk, failing if one cannot be
+    /// read. One that cannot be parsed is kept and reported instead, so that a
+    /// corrupt file does not stop the daemon: it is never compared by number,
+    /// so passing over whatever number it had is safe.
+    pub(super) fn resume_record_sequence(&self) -> Result<()> {
+        let mut highest = 0;
+        for id in self.removal_record_ids()? {
+            let Some(bytes) = self.record_file(&id)? else {
+                continue;
+            };
+            match serde_json::from_slice::<AwaitDeletionRecord>(&bytes) {
+                Ok(record) => highest = highest.max(record.sequence.unwrap_or(0)),
+                Err(_) => tracing::warn!(%id, "Keeping an unparsable removal record"),
+            }
+        }
+        self.lock_records().last_sequence = highest;
+        Ok(())
+    }
+
+    /// Note that a post for `id` is under way, so its records are not pruned.
+    pub(crate) fn post_started(&self, id: &str) {
+        self.lock_records().posting = Some(id.to_owned());
+    }
+
+    /// Note that no further success can arrive from the post under way: it is
+    /// in history, or it failed, or its worker is gone.
+    pub(crate) fn post_ended(&self) {
+        self.lock_records().posting = None;
+    }
+
+    /// Read `id`'s removal record, failing rather than guessing when it
+    /// cannot be understood.
+    pub(crate) fn removal_record(&self, id: &str) -> Result<Option<Removal>> {
+        match fs::read(self.await_deletion_path(id)?) {
+            Ok(bytes) => {
+                let record: AwaitDeletionRecord = serde_json::from_slice(&bytes)?;
+                Ok(Some(Removal {
+                    attempt: record.attempt,
+                    unconfirmed: record.unconfirmed,
+                }))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// Record a deletion before removing its entry so stale successes stay hidden.
-    pub(super) fn write_await_deletion(&self, entry: &StoredEntry) -> Result<()> {
-        let marker = serde_json::to_vec(&AwaitDeletionRecord {
+    pub(super) fn write_await_deletion(&self, entry: &StoredEntry, removed_at: u64) -> Result<()> {
+        let mut records = self.lock_records();
+        // Counting one removal at a time cannot exhaust a u64.
+        records.last_sequence = records.last_sequence.saturating_add(1);
+        let record = AwaitDeletionRecord {
             incarnation: entry.incarnation.clone(),
-        })?;
-        self.write_atomic(&self.await_deletion_path(&entry.id)?, &marker)
+            sequence: Some(records.last_sequence),
+            removed_at: Some(removed_at),
+            attempt: entry.claim_token.clone(),
+            unconfirmed: entry.may_have_posted(),
+        };
+        self.write_record(&records, &entry.id, &record)
+    }
+
+    fn write_record(
+        &self,
+        _held: &RecordGuard<'_>,
+        id: &str,
+        record: &AwaitDeletionRecord,
+    ) -> Result<()> {
+        let bytes = serde_json::to_vec(record)?;
+        self.write_atomic(&self.await_deletion_path(id)?, &bytes)
+    }
+
+    /// Record that the attempt `claim_token` was refused. A request removed
+    /// during it was not posted by that attempt; `unconfirmed` still speaks for
+    /// earlier ones.
+    pub(crate) fn settle_refused_attempt(&self, id: &str, claim_token: &str) -> Result<()> {
+        let held = self.lock_records();
+        let path = self.await_deletion_path(id)?;
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut record: AwaitDeletionRecord = serde_json::from_slice(&bytes)?;
+        if record.attempt.as_deref() != Some(claim_token) {
+            return Ok(());
+        }
+        record.attempt = None;
+        self.write_record(&held, id, &record)
     }
 
     /// Remove a deletion marker when the posting belongs to it or its successor.
     pub(crate) fn clear_await_deletion(&self, id: &str, incarnation: &str) -> Result<()> {
+        let _held = self.lock_records();
         let path = self.await_deletion_path(id)?;
         match fs::read(&path) {
             Ok(bytes) => self.clear_marker(&path, id, incarnation, &bytes),
@@ -127,7 +271,7 @@ impl QueueStore {
     }
 
     /// Resolve an identifier's durable deletion marker path.
-    fn await_deletion_path(&self, id: &str) -> Result<PathBuf> {
+    pub(super) fn await_deletion_path(&self, id: &str) -> Result<PathBuf> {
         if is_valid_id(id) {
             Ok(self.await_deletions_dir.join(id))
         } else {

@@ -217,6 +217,15 @@ pub struct NewEntry {
     pub comment: Comment,
 }
 
+/// How a posting attempt that did not post ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttemptOutcome {
+    /// GitHub answered that it did not create the comment.
+    Refused,
+    /// Nothing showed that the comment was not created.
+    InDoubt,
+}
+
 /// A queue entry as stored and later returned by a repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedEntry {
@@ -234,6 +243,9 @@ pub struct QueuedEntry {
     pub not_before: u64,
     /// Claim token while a worker is posting this entry.
     pub claim_token: Option<ClaimToken>,
+    /// Whether an earlier attempt ended without showing that the comment was
+    /// not created, or past attempts are unknown. No later refusal clears it.
+    pub unconfirmed: bool,
     /// The comment to post.
     pub comment: Comment,
 }
@@ -243,6 +255,23 @@ impl QueuedEntry {
     #[must_use]
     pub fn is_claimed(&self) -> bool {
         self.claim_token.is_some()
+    }
+
+    /// Release the claim of an attempt that did not post. Doubt it leaves
+    /// stays with the entry; a later refusal does not clear it.
+    pub fn end_attempt(&mut self, outcome: AttemptOutcome) {
+        self.claim_token = None;
+        self.unconfirmed |= outcome == AttemptOutcome::InDoubt;
+    }
+
+    /// Drop the claim a stopped worker left, reporting whether there was one.
+    ///
+    /// Its attempt was cut off, so the comment may exist: the entry is left
+    /// [`unconfirmed`](Self::unconfirmed).
+    pub fn abandon_claim(&mut self) -> bool {
+        let claimed = self.claim_token.take().is_some();
+        self.unconfirmed |= claimed;
+        claimed
     }
 }
 

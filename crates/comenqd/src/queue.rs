@@ -92,6 +92,10 @@ pub struct SharedQueue {
 
 impl SharedQueue {
     /// Open the queue store described by `cfg`.
+    ///
+    /// Opening writes to the queue directory: it creates it if need be,
+    /// recovers interrupted claims and completions, and prunes removal
+    /// records.
     pub fn open(cfg: Arc<Config>) -> StoreResult<Arc<Self>> {
         Self::open_with_clock(cfg, Arc::new(SystemClock))
     }
@@ -108,6 +112,9 @@ impl SharedQueue {
     ) -> StoreResult<Arc<Self>> {
         let policy = QueuePolicy::new(cfg.cooldown_period_seconds, cfg.cooldown_flutter_seconds);
         let store = QueueStore::open(&cfg.queue_path)?;
+        // Deletes removal records beyond the retained number, left by a daemon
+        // that stopped before pruning or by an earlier release.
+        store.prune_removal_records(policy.removal_records_kept);
         let (entry_count, accounted_bytes) = store.queue_metrics_snapshot()?;
         metrics::record_queue_entries(entry_count);
         metrics::record_queue_bytes(accounted_bytes);
@@ -183,9 +190,19 @@ impl SharedQueue {
 
     /// Claim the due entry as a domain value while holding the store lock.
     pub(crate) async fn claim_next_due_domain(&self) -> QueueResult<Option<ScheduledEntry>> {
+        let (clock, sampler, policy) = self.service_ports();
         let result = self
-            .with_service("claim_next_due", |store, clock, sampler, policy| {
-                service(store, clock, sampler, policy).claim_next_due()
+            .with_state("claim_next_due", move |state| {
+                let store = &state.store;
+                let due = service(store, clock.as_ref(), sampler.as_ref(), policy).claim_next_due();
+                if let Ok(Some(ScheduledEntry { entry, .. })) = &due
+                    && entry.claim_token.is_some()
+                {
+                    state.in_flight = entry.claim_token.as_ref().map(|t| t.as_str().to_owned());
+                    // Before the lock is released, so before any removal.
+                    state.store.post_started(entry.id.as_str());
+                }
+                due
             })
             .await;
         if matches!(&result, Ok(Some(scheduled)) if scheduled.eta_seconds == 0) {
@@ -196,8 +213,11 @@ impl SharedQueue {
 
     /// Reconcile interrupted completion and release claims from a prior worker.
     pub(crate) async fn recover_worker_state(&self) -> StoreResult<()> {
-        self.with_store("recover_worker_state", QueueStore::recover_worker_state)
-            .await?;
+        self.with_state("recover_worker_state", |state| {
+            state.in_flight = None;
+            state.store.recover_worker_state()
+        })
+        .await?;
         self.update_queue_gauges().await;
         Ok(())
     }
@@ -227,33 +247,23 @@ impl SharedQueue {
     ) -> QueueResult<()> {
         let entry = entry.clone();
         let token_hash = token_hash.to_owned();
+        let (clock, sampler, policy) = self.service_ports();
         let result = self
-            .with_service("complete", move |store, clock, sampler, policy| {
-                service(store, clock, sampler, policy).complete(entry, token_hash, comment_url)
+            .with_state("complete", move |state| {
+                let store = &state.store;
+                // The attempt is over even if recording it fails.
+                state.in_flight = None;
+                service(store, clock.as_ref(), sampler.as_ref(), policy).complete(
+                    entry,
+                    token_hash,
+                    comment_url,
+                )
             })
             .await;
         if result.is_ok() {
             self.update_queue_gauges().await;
         }
         result
-    }
-
-    /// Release a failed post's claim before waiting for its retry deadline.
-    ///
-    /// A stale claim is treated as success because another actor already
-    /// cleared or replaced it.
-    pub async fn release_claim(&self, id: &str, claim_token: &str) -> StoreResult<()> {
-        let id = id.to_owned();
-        let claim_token = claim_token.to_owned();
-        let result = self
-            .with_service("release_claim", move |store, clock, sampler, policy| {
-                service(store, clock, sampler, policy).release_claim(&id, &claim_token)
-            })
-            .await;
-        if result.is_ok() {
-            self.update_queue_gauges().await;
-        }
-        result.map(|_| ()).map_err(store_error_from_queue)
     }
 
     /// Persist a put request and return its schedule-stable queue entry.
@@ -314,6 +324,7 @@ impl SharedQueue {
             })
             .await;
         if result.is_ok() {
+            self.prune_removal_records_in_background().await;
             self.mutation_finished().await;
         }
         result
@@ -344,8 +355,11 @@ pub(crate) fn parse_entry_id(id: &str) -> Result<EntryId, QueueError<StoreError>
 #[cfg(test)]
 mod tests;
 
+mod attempt;
 mod await_lookup;
 pub(crate) mod convert;
+mod retention;
+mod status;
 pub use await_lookup::{AwaitError, AwaitOutcome, AwaitToken};
 mod store_access;
 use store_access::QueueState;

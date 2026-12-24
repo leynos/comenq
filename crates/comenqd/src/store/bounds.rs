@@ -13,6 +13,11 @@ pub(super) const MAX_QUEUE_BYTES: u64 = 32 * 1024 * 1024;
 /// Space reserved per entry for durable claim and ordering updates.
 pub(super) const ENTRY_MUTATION_HEADROOM_BYTES: u64 = 80;
 
+/// Size of the pretty-printed `unconfirmed` field. Entries from earlier
+/// releases lack it; it fits within their headroom beside the worst order and
+/// claim growth, and an entry that has it has spent that part.
+const UNCONFIRMED_JSON_BYTES: u64 = 23;
+
 /// Metadata needed to enforce the durable limits before retaining entry data.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct QueueUsage {
@@ -242,8 +247,8 @@ fn store_error_kind(error: &StoreError) -> &'static str {
 
 /// Remaining reservation for the only fields changed after enqueue.
 ///
-/// The reservation starts with room for worst-case `order` and `claim_token`
-/// updates. As their serialized widths grow, the unused part shrinks by the
+/// The reservation starts with room for worst-case `order`, `claim_token` and
+/// `unconfirmed` updates. As their serialized widths grow, the unused part shrinks by the
 /// same amount. Legacy entries also reserve room for their missing incarnation
 /// UUID, so a later mutation cannot exceed the bytes already budgeted.
 pub(super) fn entry_headroom(entry: &StoredEntry) -> u64 {
@@ -259,6 +264,11 @@ pub(super) fn entry_headroom(entry: &StoredEntry) -> u64 {
     ENTRY_MUTATION_HEADROOM_BYTES
         .saturating_sub(order_growth)
         .saturating_sub(claim_growth)
+        .saturating_sub(if entry.unconfirmed.is_some() {
+            UNCONFIRMED_JSON_BYTES
+        } else {
+            0
+        })
         .saturating_add(incarnation_growth(entry))
 }
 
@@ -276,6 +286,11 @@ fn maximum_mutation_growth(entry: &StoredEntry) -> u64 {
         UUID_JSON_BYTES.saturating_sub(u64::try_from(claim_bytes).unwrap_or(u64::MAX));
     order_growth
         .saturating_add(claim_growth)
+        .saturating_add(if entry.unconfirmed.is_some() {
+            0
+        } else {
+            UNCONFIRMED_JSON_BYTES
+        })
         .saturating_add(incarnation_growth(entry))
 }
 

@@ -81,7 +81,8 @@ The queue survives daemon restarts. Every pending comment is stored as a JSON
 file beneath `queue_path`, and the posting history is appended to
 `<queue_path>/history.jsonl`. A comment stays queued until GitHub confirms the
 post, so delivery is at least once. A failed attempt remains queued and is
-retried after a full cooldown.
+retried after a full cooldown. `del` leaves a small record, without the comment
+text, in `<queue_path>/await-deletions/`; `isdone` reads it.
 
 Each comment receives a deterministic eight-character hexadecimal identifier
 when it is enqueued. Use that identifier with the queue-management commands and
@@ -598,6 +599,96 @@ queue; a later `await` on the same ID can still return the URL.
 daemon, queue, or connection error, and status 2 when the command line is
 invalid.
 
+## Check whether a request has completed
+
+`isdone` answers once, without waiting, whether a queued comment request has
+completed, so a script or an automation predicate can poll it. A request has
+completed when its comment was posted or it was removed with `del`. The command
+reports which, and the caller decides whether that counts as success. Like
+`await`, it takes the eight-character hexadecimal ID shown by `put` or `list`.
+
+<!-- tested-example: isdone -->
+```bash
+comenq isdone 1a2b3c4d
+```
+
+`isdone` sends one request, which the daemon answers and closes. It never
+changes the queue, takes none of the places available to `await`, and is safe
+to run as often as needed. It uses the five-second client reply deadline.
+
+| Exit status | stdout                                   | Meaning                                |
+| ----------- | ---------------------------------------- | -------------------------------------- |
+| `0`         | `posted <comment URL>`                   | The comment was posted.                |
+| `0`         | `posted`                                 | Posted; legacy history has no URL.     |
+| `0`         | `removed`                                | Removed from the queue without a post. |
+| `0`         | `removed, but it may have been posted`   | Removed, outcome unknown; see below.   |
+| `1`         | `queued (<ETA> remaining)`               | Still queued; the ETA is approximate.  |
+| `1`         | `removal pending: a post is in progress` | Removed while being posted; see below. |
+| `2`         | none; the message is on stderr           | The answer could not be determined.    |
+
+_Table 3: `isdone` exit statuses._
+
+A request stays queued through failed posting attempts. `del` cannot recall a
+post that has already started, so a request removed while the daemon is posting
+it reads as `removal pending` until that attempt ends, although `list` no
+longer shows it.
+
+An attempt leaves doubt behind when no answer settles it (a timeout, a lost
+connection or a 5xx status), when GitHub accepts the comment but the daemon
+cannot record that, or when the daemon stops during it. The doubt stays with
+the request: a later refusal, which speaks only for its own attempt, does not
+clear it. Only a recorded post ends it.
+
+A removed request then reads as one of these:
+
+- `posted <comment URL>`: an attempt open at the time of removal was accepted.
+- `removed`: no attempt was made, or GitHub refused every one with a client
+  error (a 4xx status), such as a missing permission.
+- `removed, but it may have been posted`: at least one attempt left doubt,
+  whether the request was removed during it or while waiting for a retry. Check
+  the pull request when that matters.
+
+A request still queued from an earlier release may have been attempted without
+any note of it, so removing it also reads as
+`removed, but it may have been posted`.
+
+### Unknown identifiers
+
+An identifier that was never queued exits with status 2 and this message:
+
+> `unknown identifier: never queued, or completed too long ago for the daemon
+> to tell`
+
+The daemon keeps a record of each removed request: its identifier and the time,
+never the comment text. It keeps at least the 4096 most recent, in the order
+they were removed whatever the clock said, pruning at startup and after each
+further 256 removals, so a long-removed request may read as unknown, if its
+record has been pruned; some older records are kept. Records that still hide an
+earlier post under the same identifier, or one still being made, are kept
+besides, as are all records written by earlier releases, which have no place in
+that order. A record the daemon cannot read gives status 2, not `removed`.
+
+`isdone` searches the whole posting history, newest first, and stops at the
+post it wants, so a posted request is found however old it is. Only an unknown
+identifier reads the whole log, and a poller stops there with status 2. `hist`
+lists posting attempts only, so a request removed before its first attempt
+never appears there, and a missing row does not show whether an identifier was
+ever queued.
+
+### Status 2 and polling
+
+Status 2 means "could not tell". Besides an unknown identifier, it covers a
+connection failure or timeout, a daemon at an earlier release that does not
+support `isdone` (the message asks for the daemon to be updated), any other
+daemon error, and an invalid command line such as a malformed identifier. A
+poller should repeat only while the status is 1 and pass any other status on:
+
+<!-- tested-example: isdone-poll -->
+```bash
+while comenq isdone 1a2b3c4d; status=$?; [ "$status" -eq 1 ]; do sleep 30; done
+(exit "$status")
+```
+
 ## Inspect posting history
 
 The daemon records every posting attempt, successful or failed, in its
@@ -687,13 +778,17 @@ queued entry.
 
 ### Interpret exit status
 
+For `isdone`, status 0 means the request completed, status 1 means it is still
+queued, and status 2 means the answer could not be determined, including every
+error; see the `isdone` table above.
+
 | Exit status | Meaning                                                       |
 | ----------- | ------------------------------------------------------------- |
 | `0`         | The operation succeeded; for `await`, the post was confirmed. |
 | `1`         | An operation, daemon, queue, or connection error occurred.    |
 | `2`         | The command line was invalid.                                 |
 
-_Table 3: Client exit statuses._
+_Table 4: Client exit statuses._
 
 ## Inspect local metrics
 
@@ -712,24 +807,25 @@ The stable metric names and labels are:
 - `comenqd_task_restarts_total{task=listener|worker}` for supervised task
   restarts.
 - `comenqd_requests_total` with bounded `operation` labels (`put`, `list`,
-  `bump`, `bust`, `del`, `hist`, `await`) and `outcome` labels. Ordinary
-  operations use `accepted`, `failed`, or `rejected`; `await` uses the fixed
-  terminal outcomes listed below and bounded store-error categories. Requests
-  without a parsed operation omit the `operation` label.
+  `bump`, `bust`, `del`, `hist`, `await`, `status`) and `outcome` labels.
+  Ordinary operations use `accepted`, `failed`, or `rejected`; `await` uses the
+  fixed terminal outcomes listed below and bounded store-error categories.
+  Requests without a parsed operation omit the `operation` label.
 - `comenqd_protocol_transaction_duration_seconds` measures complete listener
   transactions. Its bounded `operation` labels are `put`, `list`, `bump`,
-  `bust`, `del`, `hist`, `await`, and `unknown`. `outcome` is `accepted`,
-  `failed`, `rejected`, or `unknown` for ordinary operations. Await terminal
-  outcomes are `posted`, `unknown_identifier`, `removed`, `rejected_capacity`,
-  `shutdown`, `client_gone`, `posted_without_url`, and `posted_url_too_large`,
-  plus bounded store-error categories such as `invalid_identifier`.
-  `error_kind` uses fixed classifications and is `none` on success.
+  `bust`, `del`, `hist`, `await`, `status`, and `unknown`. `outcome` is
+  `accepted`, `failed`, `rejected`, or `unknown` for ordinary operations. Await
+  terminal outcomes are `posted`, `unknown_identifier`, `removed`,
+  `rejected_capacity`, `shutdown`, `client_gone`, `posted_without_url`, and
+  `posted_url_too_large`, plus bounded store-error categories such as
+  `invalid_identifier`. `error_kind` uses fixed classifications and is `none`
+  on success.
 - `comenqd_queue_store_operation_duration_seconds` measures queue-store
   operations. Its bounded `operation` labels are `put`, `list`, `bump`, `bust`,
   `del`, `hist`, `history`, `append_history`, `latest_history_token`,
-  `next_due`, `claim`, `complete`, `resolve_await`, `release`, `recover`,
-  `metrics`, and `unknown`; `outcome` is `success`, `failure`, or `unknown`.
-  `error_kind` uses fixed classifications and is `none` on success.
+  `next_due`, `claim`, `complete`, `resolve_await`, `status`, `release`,
+  `recover`, `metrics`, and `unknown`; `outcome` is `success`, `failure`, or
+  `unknown`. `error_kind` uses fixed classifications and is `none` on success.
 - `comenqd_await_schedule_cache_total{outcome=hit|rebuild|invalidation}` counts
   reuse, rebuild, and invalidation of the cached `list` scheduling projection
   used to report `await` countdowns.
@@ -738,6 +834,10 @@ The stable metric names and labels are:
 - `comenqd_queue_entries` for the current pending-entry count, without labels.
 - `comenqd_queue_bytes` for persisted entry-record bytes plus reserved
   mutation headroom, without labels.
+- `comenqd_removal_records` for the number of removal records, without labels,
+  as of the last start or `del`.
+- `comenqd_removal_prune_passes_total{outcome=removed|unchanged|failed}` for
+  passes that prune removal records.
 - `comenqd_cooldown_wait_duration_seconds` for cooldown wait durations.
 - `comenqd_github_posts_total{outcome=success|api_error|timeout}` for GitHub
   comment-post outcomes.
@@ -770,8 +870,8 @@ leaves the queue-order and previous-post constraints in place.
 - [Developer's guide](developers-guide.md) covers the test and release
   workflows for contributors.
 - The repository's migration guides for [0.1.0](migration-0.1.0.md),
-  [0.2.0](migration-0.2.0.md), [0.3.0](migration-0.3.0.md), and
-  [0.4.0](migration-0.4.0.md) describe behaviour changes across the 0.1.0 to
-  0.4.0 release line.
+  [0.2.0](migration-0.2.0.md), [0.3.0](migration-0.3.0.md), [0.4.0](migration-0.4.0.md),
+  and [0.5.0](migration-0.5.0.md) describe behaviour changes across the 0.1.0
+  to 0.5.0 release line.
 - [Automated cross-platform packaging](automated-cross-platform-packaging.md)
   describes how the Debian and RPM packages are produced.

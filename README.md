@@ -80,6 +80,15 @@ recorded comment URL also returns an error. Success exits with status 0,
 operation failures with status 1, and invalid command-line arguments with
 status 2.
 
+Use `isdone` to check once, without waiting, whether a request has completed:
+
+```bash
+comenq isdone 1a2b3c4d
+```
+
+The users' guide lists its
+[output and exit statuses](docs/users-guide.md#check-whether-a-request-has-completed).
+
 ## Running as a user service
 
 The daemon also runs unprivileged under `systemd --user`. Install the binaries

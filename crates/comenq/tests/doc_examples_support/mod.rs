@@ -6,7 +6,7 @@
 //! so installation and service snippets cannot modify the host.
 
 use comenq_lib::CommentRequest;
-use comenq_lib::protocol::{AwaitEvent, PendingEntry, Request, Response};
+use comenq_lib::protocol::{AwaitEvent, PendingEntry, Request, RequestState, Response};
 use std::error::Error;
 use std::ffi::OsString;
 use std::mem;
@@ -225,6 +225,11 @@ enum Reply {
 fn reply_for(request: &Request, present: &mut bool) -> Reply {
     match request {
         Request::Await { .. } => Reply::Await,
+        Request::Status { .. } => {
+            Reply::OneShot(Box::new(Response::status(RequestState::Posted {
+                comment_url: Some(COMMENT_URL.to_owned()),
+            })))
+        }
         Request::Put { request, .. } => {
             Reply::OneShot(Box::new(Response::entry(pending_entry(request))))
         }

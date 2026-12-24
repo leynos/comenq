@@ -1,0 +1,76 @@
+//! One-shot question: where does a request stand right now?
+//!
+//! This module gathers the facts; `comenq_domain::request_status` decides. The
+//! posting history is scanned outside the queue lock, which is why the lookup
+//! is not a `QueueRepository` operation run by the queue service.
+//!
+//! The listener calls it for `status` requests.
+
+use super::{AwaitError, AwaitOutcome, SharedQueue};
+use crate::store::StoreError;
+use comenq_domain::{PostedFact, RemovalFacts, RequestStatus, StatusFacts, request_status};
+
+impl SharedQueue {
+    /// Report where `id` stands.
+    ///
+    /// The query changes nothing. Besides the store it reads one piece of
+    /// worker state held in memory, the claim token of the unsettled posting
+    /// attempt (`in_flight`), set by the claim and cleared by completion,
+    /// release and worker recovery. After a restart there is none.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use comenqd::queue::SharedQueue;
+    /// # async fn query(queue: &SharedQueue) -> Result<(), comenqd::queue::AwaitError> {
+    /// let status = queue.request_state("1a2b3c4d").await?;
+    /// println!("{status:?}");
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails for a malformed identifier or when the store cannot be read,
+    /// including an unreadable removal record.
+    pub async fn request_state(&self, id: &str) -> Result<RequestStatus, AwaitError> {
+        let id = super::parse_entry_id(id).map_err(|_| AwaitError::InvalidIdentifier)?;
+        loop {
+            let generation = *self.state_version.borrow();
+            let facts = match self.resolve_await(id.as_str(), None).await? {
+                AwaitOutcome::Pending { eta_seconds, .. } => StatusFacts {
+                    pending_eta: Some(eta_seconds),
+                    ..StatusFacts::default()
+                },
+                AwaitOutcome::Posted { comment_url, .. } => StatusFacts {
+                    posted: Some(PostedFact { comment_url }),
+                    ..StatusFacts::default()
+                },
+                AwaitOutcome::Unknown => self.removal_facts(id.as_str().to_owned()).await?,
+            };
+            // A removal record read after the lookup may describe a later
+            // queue generation, so ask again if the queue moved meanwhile.
+            if *self.state_version.borrow() == generation {
+                return Ok(request_status(facts));
+            }
+        }
+    }
+
+    /// Gather what the removal record and the worker say about `id`.
+    async fn removal_facts(&self, id: String) -> Result<StatusFacts, AwaitError> {
+        self.with_state("request_state", move |state| {
+            let record = state.store.removal_record(&id)?;
+            let removal = record.map(|record| RemovalFacts {
+                attempt_unsettled: record.attempt.is_some(),
+                attempt_running: record.attempt.is_some() && record.attempt == state.in_flight,
+                unconfirmed: record.unconfirmed,
+            });
+            Ok(StatusFacts {
+                removal,
+                ..StatusFacts::default()
+            })
+        })
+        .await
+        .map_err(|error: StoreError| AwaitError::QueueLookup(error.category()))
+    }
+}

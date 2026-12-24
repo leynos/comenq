@@ -2,9 +2,10 @@
 mod await_transport;
 mod connect;
 mod history_transport;
+mod isdone_transport;
 mod transport;
 
-use super::{ClientError, render_response};
+use super::{ClientError, Payload, render_response};
 use crate::Command;
 use comenq_lib::protocol::{HistoryEntry, PendingEntry};
 use std::io::{self, Write};
@@ -49,22 +50,24 @@ fn sample_history(success: bool, error: Option<&str>) -> HistoryEntry {
 #[test]
 fn output_failures_are_returned_to_the_caller() {
     let mut output = FailingWriter;
-    let err = render_response(&Command::List, None, Some(vec![]), None, 1_100, &mut output)
+    let err = render_response(&Command::List, Payload::Entries(vec![]), 1_100, &mut output)
         .expect_err("non-broken output failure must surface");
     assert!(
         matches!(err, ClientError::Output(error) if error.kind() == io::ErrorKind::PermissionDenied)
     );
 }
 
-fn render_to_string(
-    command: &Command,
-    entry: Option<PendingEntry>,
-    entries: Option<Vec<PendingEntry>>,
-    history: Option<Vec<comenq_lib::protocol::HistoryEntry>>,
-) -> String {
+fn render_to_string(command: &Command, payload: Payload) -> String {
     let mut output = Vec::new();
-    render_response(command, entry, entries, history, 1_100, &mut output).expect("render response");
+    render_response(command, payload, 1_100, &mut output).expect("render response");
     String::from_utf8(output).expect("rendered output is UTF-8")
+}
+
+fn history(records: Vec<HistoryEntry>) -> Payload {
+    Payload::History {
+        records,
+        next_cursor: None,
+    }
 }
 
 #[test]
@@ -76,9 +79,7 @@ fn renders_put_output_exactly() {
             comment_body: "Hi".into(),
             now: false,
         },
-        Some(sample_entry()),
-        None,
-        None,
+        Payload::Entry(sample_entry()),
     );
     assert_eq!(
         output,
@@ -94,9 +95,7 @@ fn renders_non_empty_list_output_exactly() {
     second.body = "Later".into();
     let output = render_to_string(
         &Command::List,
-        None,
-        Some(vec![sample_entry(), second]),
-        None,
+        Payload::Entries(vec![sample_entry(), second]),
     );
     assert_eq!(
         output,
@@ -109,13 +108,13 @@ fn renders_non_empty_list_output_exactly() {
 
 #[test]
 fn renders_empty_list_output_exactly() {
-    let output = render_to_string(&Command::List, None, Some(vec![]), None);
+    let output = render_to_string(&Command::List, Payload::Entries(vec![]));
     assert_eq!(output, "No comments queued.\n");
 }
 
 #[test]
 fn renders_empty_history_output_exactly() {
-    let output = render_to_string(&Command::Hist { limit: None }, None, None, Some(vec![]));
+    let output = render_to_string(&Command::Hist { limit: None }, history(vec![]));
     assert_eq!(output, "No posting history recorded.\n");
 }
 
@@ -123,9 +122,7 @@ fn renders_empty_history_output_exactly() {
 fn renders_success_and_failure_history_lines() {
     let output = render_to_string(
         &Command::Hist { limit: None },
-        None,
-        None,
-        Some(vec![
+        history(vec![
             sample_history(true, None),
             sample_history(false, Some("timeout\nafter 10s")),
         ]),
@@ -144,9 +141,7 @@ fn renders_bump_output_exactly() {
         &Command::Bump {
             id: "1a2b3c4d".into(),
         },
-        None,
-        None,
-        None,
+        Payload::Nothing,
     );
     assert_eq!(output, "Moved 1a2b3c4d to the head of the queue.\n");
 }
@@ -157,9 +152,7 @@ fn renders_bust_output_exactly() {
         &Command::Bust {
             id: "1a2b3c4d".into(),
         },
-        None,
-        None,
-        None,
+        Payload::Nothing,
     );
     assert_eq!(output, "Moved 1a2b3c4d to the tail of the queue.\n");
 }
@@ -170,9 +163,7 @@ fn renders_del_output_exactly() {
         &Command::Del {
             id: "1a2b3c4d".into(),
         },
-        None,
-        None,
-        None,
+        Payload::Nothing,
     );
     assert_eq!(output, "Removed 1a2b3c4d from the queue.\n");
 }

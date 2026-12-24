@@ -24,6 +24,7 @@ pub(super) fn assert_requests(identifier: &str, requests: &[Request]) {
         "queue-comment" => assert_queue_comment(requests),
         "queue-management" => assert_queue_management(requests),
         "await" | "await-capture" => assert_await(requests),
+        "isdone" | "isdone-poll" => assert_status(requests),
         "hist" => assert_hist(requests),
         _ => panic!("no request assertions for example '{identifier}'"),
     }
@@ -71,6 +72,14 @@ fn assert_await(requests: &[Request]) {
     match requests {
         [Request::Await { id }] => assert_eq!(id, ENTRY_ID),
         other => panic!("unexpected await requests: {other:?}"),
+    }
+}
+
+/// Assert the status request's identifier.
+fn assert_status(requests: &[Request]) {
+    match requests {
+        [Request::Status { id }] => assert_eq!(id, ENTRY_ID),
+        other => panic!("unexpected status requests: {other:?}"),
     }
 }
 

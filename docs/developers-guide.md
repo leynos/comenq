@@ -78,40 +78,45 @@ identifiers.
 ### Client and daemon API
 
 The `comenq::Args` parser exposes a global `--socket` option and the `put`,
-`list`, `bump`, `bust`, `del`, `hist`, and `await`
+`list`, `bump`, `bust`, `del`, `hist`, `await`, and `isdone`
 [`Command`](../crates/comenq/src/lib.rs) subcommands. `hist` accepts `-n` or
 `--limit` to select recent attempts. `Command::to_request()` maps each command
 to the shared `comenq_lib::protocol::Request` enum. `comenq::ClientError`
 distinguishes connection, serialization, I/O, daemon-reported, and
-unexpected-response failures; `comenq::run()` renders successful replies for
-users.
+unexpected-response failures, and for `isdone` an outdated daemon or an unknown
+identifier. `comenq::execute()` renders successful replies and returns a
+`CommandOutcome`, which the binary maps to an exit status: `Finished` to 0 and
+`StillQueued` to 1. `comenq::run()` does the same and discards the outcome.
+`Command::error_exit_code()` gives 2 for `isdone` and 1 for every other
+command, including when the Tokio runtime cannot start.
 
 The Unix socket carries one tagged JSON `Request` per connection. Ordinary
 requests receive one tagged JSON `Response`: `Response::Ok` contains an `entry`
 for `put`, an `entries` list for `list`, a `history` page and optional cursor
-for `hist`, or neither payload for `bump`, `bust`, and `del`; `Response::Error`
-contains the daemon's human-readable failure message. `await` is the streaming
-exception: it returns newline-delimited JSON `Waiting` frames followed by
-exactly one terminal `Posted` or `Error` frame. The listener caps each frame at
-64 KiB, sends a heartbeat at least every 15 seconds, and limits connected
-waiters to 64. The client allows 45 seconds between frames. Dropping the
-connection releases its waiter and does not alter the queued entry.
-`PendingEntry` carries the deterministic eight-character ID, ETA in seconds,
-repository target, pull request number, and full comment body. History requests
-follow cursors over a fixed file snapshot so the CLI can render every record
-without exceeding the 2 MiB response limit. Clients must treat response fields
-as untrusted and reject a successful reply whose payload shape does not match
-the request.
+for `hist`, a `status` (`RequestState`) for `Request::Status`, or no payload for
+`bump`, `bust`, and `del`; `Response::Error` contains the daemon's
+human-readable failure message. `await` is the streaming exception: it returns
+newline-delimited JSON `Waiting` frames followed by exactly one terminal
+`Posted` or `Error` frame. The listener caps each frame at 64 KiB, sends a
+heartbeat at least every 15 seconds, and limits connected waiters to 64. The
+client allows 45 seconds between frames. Dropping the connection releases its
+waiter and does not alter the queued entry. `PendingEntry` carries the
+deterministic eight-character ID, ETA in seconds, repository target, pull
+request number, and full comment body. History requests follow cursors over a
+fixed file snapshot so the CLI can render every record without exceeding the 2
+MiB response limit. Clients must treat response fields as untrusted and reject
+a successful reply whose payload shape does not match the request.
 
 The listener's `listener::protocol::dispatch_request` adapter maps each valid
 ordinary request to a typed `SharedQueue` operation: `put`, `list`, `bump`,
-`bust`, `del`, or `hist`. `Request::Put` becomes a domain `PutComment`, and
-`ScheduledEntry` values become protocol `PendingEntry` values only at this
-boundary. The adapter converts the operation result to a protocol `Response`;
-queue mutations notify the worker after success. Domain and repository errors
-share one message and bounded-category mapping. History requests wrap their
-store errors as `QueueError::Repository` and use the same mapping. The domain
-service performs scheduling, and `QueueStore` performs persistence.
+`bust`, `del`, `hist`, or `request_state`. `Request::Put` becomes a domain
+`PutComment`, and `ScheduledEntry` values become protocol `PendingEntry` values
+only at this boundary. The adapter converts the operation result to a protocol
+`Response`; queue mutations notify the worker after success. Domain and
+repository errors share one message and bounded-category mapping. History
+requests wrap their store errors as `QueueError::Repository` and use the same
+mapping. The domain service performs scheduling, and `QueueStore` performs
+persistence.
 
 The worker claims the due head through the domain service while holding the
 store lock; the lock is released before the worker calls GitHub. A failed post
@@ -144,6 +149,66 @@ recovery clears a deletion marker only for its own or a queued successor's
 incarnation; a durable marker prevents a later lookup from resurfacing an older
 URL after a reused entry is deleted. Legacy successful history without a URL
 produces an explicit terminal error.
+
+`SharedQueue::request_state` answers `Request::Status` in one reply, without a
+waiter permit. It gathers facts and `comenq_domain::request_status` decides:
+pending work first, then a recorded post, then the deletion marker. The history
+search runs newest first on a blocking thread and stops at the post; only an
+identifier with no post on record reads the whole log. The listener maps the
+domain's `RequestStatus` to the wire `RequestState`.
+
+A marker written while the entry was claimed carries the claim token as
+`attempt`. While that token is the worker's unsettled one (held in memory, set
+by the claim and cleared by completion, release or worker recovery) the request
+is `RemovalPending`; afterwards it is `RemovedUnconfirmed`. A successful post
+clears the marker. A refusal (a GitHub 4xx status) clears `attempt`; a timeout,
+lost connection or server error leaves it, as does a restart.
+
+The entry's `unconfirmed` flag carries doubt from one attempt to the next.
+`QueueService::release_unconfirmed` sets it, as does the reclaiming of a
+claimed entry at startup or worker recovery, and `del` copies it into the
+marker. A marker with no `attempt` therefore reads `Removed` only when the flag
+is unset. An entry without the field was last written by an earlier daemon and
+reads as unconfirmed; dispatch, ordering and retries do not consult the flag. A
+failure to settle a marker after a refusal is logged, never returned, so the
+claim is always released. A marker that cannot be parsed is an error, so the
+client reports that it cannot tell.
+
+A marker records `sequence`, its place in the order of removals, given under
+the record lock: the store reads the highest number on disk when it opens and
+counts on in memory. Retention goes by that number alone, so neither the clock
+nor a file time can age a new removal; settling a refusal keeps the number.
+Markers written by earlier releases have none. Their order cannot be known, and
+there are only as many as those releases left, since they never pruned; they
+are kept and take no place, as are unparsable ones. `removed_at`, from the
+queue's clock, is kept as information. Earlier daemons ignore both fields.
+
+When the queue opens, and after a `del` in a background task, the store prunes
+when more than 4352 markers exist. `comenq_domain::expired_records` chooses
+them: the numbered ones outside the newest `QueuePolicy::removal_records_kept`
+(4096). A marker is not eligible while a success for its identifier is on
+record or can still arrive, since dropping it would let that URL be reported
+for a later request under the same identifier; the count can therefore exceed
+the limit. "Can still arrive" is a mark in the store naming the post under way,
+set at the claim and cleared only once the success is in history, or once the
+attempt has failed or its worker is gone. Every pass, even one that could drop
+nothing, makes the next wait for 256 more markers, which bounds how often the
+markers and history are read.
+
+A pass takes no queue lock. It notes the length of history before reading it,
+and decides each marker again under the record lock: unchanged, its identifier
+not being posted, and history no longer. A completion appends before it clears
+the mark, under the same lock, so one of the two always shows. If history has
+grown the pass stops and leaves the rest, without putting off the next one. A
+failed pass, including one that cannot read a marker, is logged, counted and
+never fails `del`. Opening the store does fail on a marker it cannot read,
+though not on one it cannot parse. Every caller of a prune, whether or not it
+ran a pass, then sets the record gauge from the directory under the record lock.
+
+The status query and the pruning trigger stay on `SharedQueue` rather than in a
+unit of their own: the query needs the queue lock, the state generation and the
+worker's unsettled claim token, all private to it, and the pruning itself
+already lives in the store, leaving only the decision of when to start it.
 
 The worker receives an ordered pool of `TokenClient` values. Before each post,
 it reads the latest history record's `token_hash` and selects the next matching
@@ -271,6 +336,10 @@ The stable metric vocabulary is:
 - `comenqd_queue_entries` for the current pending-entry count, without labels.
 - `comenqd_queue_bytes` for persisted entry-record bytes plus reserved
   mutation headroom, without labels.
+- `comenqd_removal_records` for the number of removal records, without labels,
+  as of the last start or `del`.
+- `comenqd_removal_prune_passes_total{outcome=removed|unchanged|failed}` for
+  passes that prune removal records.
 - `comenqd_cooldown_wait_duration_seconds` for cooldown wait durations.
 - `comenqd_github_posts_total{outcome=success|api_error|timeout}` for GitHub
   comment-post outcomes.

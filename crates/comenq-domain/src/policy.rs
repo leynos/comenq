@@ -12,7 +12,14 @@ pub struct QueuePolicy {
     pub cooldown_seconds: u64,
     /// Inclusive upper bound for sampled flutter, in seconds.
     pub flutter_max_seconds: u64,
+    /// How many of the newest removal records are kept, so a removed request
+    /// can be told from an unknown one. Which records take these places, and
+    /// which are kept besides, is [`expired_records`](crate::expired_records).
+    pub removal_records_kept: usize,
 }
+
+/// Default for [`QueuePolicy::removal_records_kept`].
+const REMOVAL_RECORDS_KEPT: usize = 4096;
 
 impl QueuePolicy {
     /// Build a policy from the daemon's cooldown and flutter settings.
@@ -31,6 +38,7 @@ impl QueuePolicy {
         Self {
             cooldown_seconds,
             flutter_max_seconds,
+            removal_records_kept: REMOVAL_RECORDS_KEPT,
         }
     }
 }
