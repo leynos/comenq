@@ -177,12 +177,20 @@ earlier releases lack it and are dated by their modification time, which also
 orders removals made within one second; earlier daemons ignore the added
 fields. When the queue opens, and after a `del` in a background task, the store
 prunes when more than 4352 markers exist: it keeps the newest
-`QueuePolicy::removal_records_kept` (4096), besides any whose identifier has a
-successful attempt in history, since dropping one of those would let an older
-URL resurface. The next pass waits for 256 more markers. A pass takes no queue
-lock; it unlinks a marker only after reading it again, unchanged, under the
-record lock that writers also take. A failed pass is logged and never fails
-`del`.
+`QueuePolicy::removal_records_kept` (4096) and every marker tied on time with
+the oldest of those, since nothing says which of two came first, besides any
+whose identifier has a successful attempt in history, since dropping one of
+those would let an older URL resurface. The count can therefore exceed the
+limit. Every pass, even one that could drop nothing, makes the next wait for
+256 more markers, which bounds how often the markers and history are read. A
+pass takes no queue lock; it unlinks a marker only after reading it again,
+unchanged, under the record lock that writers also take. A failed pass is
+logged and never fails `del`.
+
+The status query and the pruning trigger stay on `SharedQueue` rather than in a
+unit of their own: the query needs the queue lock, the state generation and the
+worker's unsettled claim token, all private to it, and the pruning itself
+already lives in the store, leaving only the decision of when to start it.
 
 The worker receives an ordered pool of `TokenClient` values. Before each post,
 it reads the latest history record's `token_hash` and selects the next matching

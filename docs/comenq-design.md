@@ -723,11 +723,11 @@ drop it when they rewrite the entry. A marker that cannot be settled after a
 refusal keeps its `attempt`; the claim is released all the same. Markers from
 earlier releases have neither field and are dated by their modification time;
 earlier daemons ignore both. Once more than 4,352 markers exist, the daemon
-keeps the newest 4,096, ordering ties within a second by modification time and
-then identifier, besides any marker whose identifier has a success in history.
-Pruning runs when the queue opens and, in the background, after `del`; a marker
-is unlinked only if it is unchanged when read again under the lock that writers
-take.
+keeps the newest 4,096 by removal second and then modification time, every
+marker tied on both with the oldest of those (so the count can exceed 4,096),
+and any marker whose identifier has a success in history. Pruning runs when the
+queue opens and, in the background, after `del`; a marker is unlinked only if
+it is unchanged when read again under the lock that writers take.
 
 The store admits at most 1,024 pending entries and caps total accounted queue
 data at 32 MiB. Accounting includes each regular entry file's raw bytes plus

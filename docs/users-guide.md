@@ -659,10 +659,11 @@ An identifier that was never queued exits with status 2 and this message:
 > to tell`
 
 The daemon keeps a record of each removed request: its identifier and the time,
-never the comment text. It keeps at least the 4096 most recent, pruning at
-startup and after each further 256 removals, so a long-removed request reads as
-unknown. Records that still hide an earlier post under the same identifier are
-kept besides. A record the daemon cannot read gives status 2, not `removed`.
+never the comment text. It keeps at least the 4096 most recent, and any removed
+at the same instant as the oldest of those, pruning at startup and after each
+further 256 removals, so a long-removed request reads as unknown. Records that
+still hide an earlier post under the same identifier are kept besides. A record
+the daemon cannot read gives status 2, not `removed`.
 
 `isdone` searches the whole posting history, newest first, and stops at the
 post it wants, so a posted request is found however old it is. Only an unknown
