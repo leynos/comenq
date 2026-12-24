@@ -78,40 +78,45 @@ identifiers.
 ### Client and daemon API
 
 The `comenq::Args` parser exposes a global `--socket` option and the `put`,
-`list`, `bump`, `bust`, `del`, `hist`, and `await`
+`list`, `bump`, `bust`, `del`, `hist`, `await`, and `isdone`
 [`Command`](../crates/comenq/src/lib.rs) subcommands. `hist` accepts `-n` or
 `--limit` to select recent attempts. `Command::to_request()` maps each command
 to the shared `comenq_lib::protocol::Request` enum. `comenq::ClientError`
 distinguishes connection, serialization, I/O, daemon-reported, and
-unexpected-response failures; `comenq::run()` renders successful replies for
-users.
+unexpected-response failures, and for `isdone` an outdated daemon or an unknown
+identifier. `comenq::execute()` renders successful replies and returns a
+`CommandOutcome`, which the binary maps to an exit status: `Finished` to 0 and
+`StillQueued` to 1. `comenq::run()` does the same and discards the outcome.
+`Command::error_exit_code()` gives 2 for `isdone` and 1 for every other
+command, including when the Tokio runtime cannot start.
 
 The Unix socket carries one tagged JSON `Request` per connection. Ordinary
 requests receive one tagged JSON `Response`: `Response::Ok` contains an `entry`
 for `put`, an `entries` list for `list`, a `history` page and optional cursor
-for `hist`, or neither payload for `bump`, `bust`, and `del`; `Response::Error`
-contains the daemon's human-readable failure message. `await` is the streaming
-exception: it returns newline-delimited JSON `Waiting` frames followed by
-exactly one terminal `Posted` or `Error` frame. The listener caps each frame at
-64 KiB, sends a heartbeat at least every 15 seconds, and limits connected
-waiters to 64. The client allows 45 seconds between frames. Dropping the
-connection releases its waiter and does not alter the queued entry.
-`PendingEntry` carries the deterministic eight-character ID, ETA in seconds,
-repository target, pull request number, and full comment body. History requests
-follow cursors over a fixed file snapshot so the CLI can render every record
-without exceeding the 2 MiB response limit. Clients must treat response fields
-as untrusted and reject a successful reply whose payload shape does not match
-the request.
+for `hist`, a `status` (`RequestState`) for `Request::Status`, or no payload for
+`bump`, `bust`, and `del`; `Response::Error` contains the daemon's
+human-readable failure message. `await` is the streaming exception: it returns
+newline-delimited JSON `Waiting` frames followed by exactly one terminal
+`Posted` or `Error` frame. The listener caps each frame at 64 KiB, sends a
+heartbeat at least every 15 seconds, and limits connected waiters to 64. The
+client allows 45 seconds between frames. Dropping the connection releases its
+waiter and does not alter the queued entry. `PendingEntry` carries the
+deterministic eight-character ID, ETA in seconds, repository target, pull
+request number, and full comment body. History requests follow cursors over a
+fixed file snapshot so the CLI can render every record without exceeding the 2
+MiB response limit. Clients must treat response fields as untrusted and reject
+a successful reply whose payload shape does not match the request.
 
 The listener's `listener::protocol::dispatch_request` adapter maps each valid
 ordinary request to a typed `SharedQueue` operation: `put`, `list`, `bump`,
-`bust`, `del`, or `hist`. `Request::Put` becomes a domain `PutComment`, and
-`ScheduledEntry` values become protocol `PendingEntry` values only at this
-boundary. The adapter converts the operation result to a protocol `Response`;
-queue mutations notify the worker after success. Domain and repository errors
-share one message and bounded-category mapping. History requests wrap their
-store errors as `QueueError::Repository` and use the same mapping. The domain
-service performs scheduling, and `QueueStore` performs persistence.
+`bust`, `del`, `hist`, or `request_state`. `Request::Put` becomes a domain
+`PutComment`, and `ScheduledEntry` values become protocol `PendingEntry` values
+only at this boundary. The adapter converts the operation result to a protocol
+`Response`; queue mutations notify the worker after success. Domain and
+repository errors share one message and bounded-category mapping. History
+requests wrap their store errors as `QueueError::Repository` and use the same
+mapping. The domain service performs scheduling, and `QueueStore` performs
+persistence.
 
 The worker claims the due head through the domain service while holding the
 store lock; the lock is released before the worker calls GitHub. A failed post
@@ -144,6 +149,25 @@ recovery clears a deletion marker only for its own or a queued successor's
 incarnation; a durable marker prevents a later lookup from resurfacing an older
 URL after a reused entry is deleted. Legacy successful history without a URL
 produces an explicit terminal error.
+
+`SharedQueue::request_state` answers `Request::Status` in one reply, without a
+waiter permit. It reuses the await lookup, reading at most the newest 10,000
+history records (about 40 ms in a release build, where a full 50,000-record, 38
+MB log took 210 ms) on a blocking thread. For an identifier with neither an
+entry nor a recorded post it then checks, under the queue mutex, whether the
+worker's claimed post is still unsettled (`RemovalPending`), and whether a
+deletion marker exists (`Removed`, otherwise `Unknown`). A marker that cannot
+be parsed is an error, so the client reports that it cannot tell. The unsettled
+identifier is held in memory only, set with the claim and cleared by
+completion, release or worker recovery.
+
+A deletion marker records `removed_at`; markers written by earlier releases
+lack it and are dated by their modification time, and earlier daemons ignore
+it. At startup, and after a `del` in a background task, the store prunes when
+more than 4352 markers exist: it keeps the newest 4096, besides any whose
+identifier has a successful attempt in history, since dropping one of those
+would let an older URL resurface. The next pass waits for 256 more markers. A
+failed pass is logged and never fails `del`.
 
 The worker receives an ordered pool of `TokenClient` values. Before each post,
 it reads the latest history record's `token_hash` and selects the next matching

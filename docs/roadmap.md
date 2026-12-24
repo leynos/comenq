@@ -168,8 +168,8 @@ and macOS, simplifying installation and improving security and maintainability.
   Cover the README, man page, user guide and design document.
 
 - [x] 7.2.4. Add `comenq isdone <id>`, a one-shot, non-waiting check whether a
-  request has left the queue.
+  request has completed.
 
-  Exit 0 when finished, 1 while queued, and 2 when the state cannot be
+  Exit 0 when posted or removed, 1 while queued, and 2 when the state cannot be
   determined, so polling loops and automation predicates can tell "not yet"
   from "could not tell".

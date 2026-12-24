@@ -447,33 +447,33 @@ shipped client exposes seven subcommands, all sharing a global `--socket` flag
   status. Daemon errors, timeouts and lost connections fail the command.
   Disconnecting or interrupting the client leaves the queue unchanged.
 
-- `comenq isdone <id>`: a one-shot form of `await` for polling and automation
-  predicates. It sends the same `Request::Await`, reads exactly one frame
-  within the client reply deadline, prints one line on stdout and disconnects.
-  The daemon notices the departed client on its next bounded write, so the
-  queue is unchanged; no protocol or daemon behaviour is added. "Done" means
-  the request is no longer queued, and the line says how it ended. Exit status
-  follows `grep`: 0 when the request left the queue, 1 while it is still
-  queued, and 2 when the state could not be determined.
+- `comenq isdone <id>`: a one-shot completion check for polling and automation
+  predicates. It sends `Request::Status`; the daemon replies once with a
+  `RequestState` and closes, under the same size and time limits as other
+  one-shot requests and without an `await` waiter permit. Exit status follows
+  `grep`: 0 when the request completed, 1 while it is queued, and 2 when the
+  answer cannot be determined.
 
-  | First frame                                    | stdout                                      | Exit |
-  | ---------------------------------------------- | ------------------------------------------- | ---- |
-  | `waiting`                                      | `queued (<ETA> remaining)`                  | 1    |
-  | `posted`                                       | `posted <comment URL>`                      | 0    |
-  | error `posted comment has no recorded URL`     | `posted`                                    | 0    |
-  | error `unknown comment identifier`             | `not queued: removed or unknown identifier` | 0    |
-  | any other error, timeout, or transport failure | none (message on stderr)                    | 2    |
+  | Daemon reply             | stdout                     | Exit |
+  | ------------------------ | -------------------------- | ---- |
+  | `queued`                 | `queued (<ETA> remaining)` | 1    |
+  | `posted`                 | `posted <comment URL>`     | 0    |
+  | `posted`, without URL    | `posted`                   | 0    |
+  | `removed`                | `removed`                  | 0    |
+  | `removal_pending`        | `removal pending: ...`     | 1    |
+  | `unknown`                | none (message on stderr)   | 2    |
+  | error or transport fault | none (message on stderr)   | 2    |
 
-  _Table: `isdone` frame to exit status mapping._
+  _Table: `isdone` reply to exit status mapping._
 
-  The two terminal error messages are the constants
-  `AWAIT_ERROR_POSTED_WITHOUT_URL` and `AWAIT_ERROR_UNKNOWN_IDENTIFIER` in
-  `src/protocol.rs`, shared by the daemon and the client so a rename cannot
-  silently change the mapping. Transport failures include an older daemon's
-  one-shot rejection, classified as for `await`. The library's `execute` returns
-  `CommandOutcome` (`run` discards it); the binary maps `Finished` to 0 and
-  `StillQueued` to 1, and maps errors to 2 for `isdone` and 1 for every other
-  command.
+  Telling `removed` from `unknown` uses the deletion markers that already stop
+  `await` resurfacing an old URL. Posting history could not hold these records:
+  it is append-only, `hist` pages it by byte offset, and it is never pruned,
+  whereas removal records are bounded. An entry removed while its post is in
+  flight reads as `removal_pending` until the attempt ends. `status` reads only
+  the newest 10,000 history records, so an older post reads as unknown. A
+  daemon that predates the request rejects it, and the client reports that the
+  daemon needs updating; there is no fallback to `await`.
 
 The `<id>` must contain exactly eight hexadecimal characters. An unknown ID
 fails before the first countdown. A failed posting attempt remains queued and

@@ -99,22 +99,34 @@ through 10 minutes, 2 minutes through 1 hour, 10 minutes through 6 hours, and
 remaining wait, with a one-second minimum.
 .TP
 .B isdone
-Report once, without waiting, whether the identified request has finished, so
+Report once, without waiting, whether the identified request has completed, so
 a script or automation predicate can poll it. The identifier has the same form
 as for
 .BR await .
-Finished means the request is no longer queued; the single line on standard
-output says how it ended:
+A request has completed when its comment was posted or it was removed; the
+single line on standard output says which:
 .BR "posted URL" ,
 .B posted
 (a legacy post with no recorded URL), or
-.BR "not queued: removed or unknown identifier" .
+.BR removed .
 A request that is still queued prints
 .B queued
-followed by its ETA. The command never changes the queue and uses the client
-reply deadline of five seconds. See
-.B EXIT STATUS
-for the status that distinguishes these outcomes.
+followed by its ETA. One removed while being posted prints
+.B "removal pending: a post is in progress"
+until the attempt ends; if the daemon stops during the attempt, it reads as
+removed although the comment may have been posted. The command never changes the queue, takes no
+.B await
+waiter place and uses the client reply deadline of five seconds. The daemon
+keeps at least the 4096 most recent removals and looks for a post among the
+newest 10,000 history records; an older request is reported as unknown. To poll, repeat only while the status is 1:
+.RS
+.PP
+.nf
+while comenq isdone 1a2b3c4d; status=$?; [ "$status" \-eq 1 ]; do
+    sleep 30
+done
+.fi
+.RE
 .TP
 .B hist
 Print the posting-history log, oldest first: identifier, age, status (
@@ -166,7 +178,7 @@ comenq isdone 1a2b3c4d
 .B 0
 The requested operation succeeded. For
 .BR isdone ,
-the request is no longer queued. For
+the request was posted or removed. For
 .BR await ,
 the daemon confirmed the post. The client writes the URL to standard output; a
 broken output pipe does not change the successful status.
@@ -174,17 +186,17 @@ broken output pipe does not change the successful status.
 .B 1
 For
 .BR isdone ,
-the request is still queued. Otherwise the operation failed, including an
+the request is still queued or its removal is pending. Otherwise the operation failed, including an
 unknown or removed await identifier, posting history without a URL, daemon
 error or connection failure.
 .TP
 .B 2
 For
 .BR isdone ,
-the answer could not be determined: connection failure, timeout, an older
-daemon that predates
-.BR await ,
-a daemon at its await capacity or shutting down, or any other daemon error.
+the answer could not be determined: an unknown identifier, connection failure,
+timeout, a daemon too old to support
+.BR isdone ,
+or any other daemon error.
 Otherwise the command line is invalid, including an await identifier that is not exactly
 eight hexadecimal characters.
 .SH SEE ALSO
