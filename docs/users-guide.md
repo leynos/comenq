@@ -616,30 +616,40 @@ comenq isdone 1a2b3c4d
 changes the queue, takes none of the places available to `await`, and is safe
 to run as often as needed. It uses the five-second client reply deadline.
 
-| Exit status | stdout                                           | Meaning                                |
-| ----------- | ------------------------------------------------ | -------------------------------------- |
-| `0`         | `posted <comment URL>`                           | The comment was posted.                |
-| `0`         | `posted`                                         | Posted; legacy history has no URL.     |
-| `0`         | `removed`                                        | Removed from the queue without a post. |
-| `0`         | `removed during a post: it may have been posted` | Removed, outcome unknown; see below.   |
-| `1`         | `queued (<ETA> remaining)`                       | Still queued; the ETA is approximate.  |
-| `1`         | `removal pending: a post is in progress`         | Removed while being posted; see below. |
-| `2`         | none; the message is on stderr                   | The answer could not be determined.    |
+| Exit status | stdout                                   | Meaning                                |
+| ----------- | ---------------------------------------- | -------------------------------------- |
+| `0`         | `posted <comment URL>`                   | The comment was posted.                |
+| `0`         | `posted`                                 | Posted; legacy history has no URL.     |
+| `0`         | `removed`                                | Removed from the queue without a post. |
+| `0`         | `removed, but it may have been posted`   | Removed, outcome unknown; see below.   |
+| `1`         | `queued (<ETA> remaining)`               | Still queued; the ETA is approximate.  |
+| `1`         | `removal pending: a post is in progress` | Removed while being posted; see below. |
+| `2`         | none; the message is on stderr           | The answer could not be determined.    |
 
 _Table 3: `isdone` exit statuses._
 
 A request stays queued through failed posting attempts. `del` cannot recall a
 post that has already started, so a request removed while the daemon is posting
 it reads as `removal pending` until that attempt ends, although `list` no
-longer shows it. How the attempt ends decides what it reads as afterwards:
+longer shows it.
 
-- GitHub accepts the comment: `posted`.
-- GitHub refuses it with a client error (a 4xx status), such as a missing
-  permission: `removed`.
-- No answer settles it (a timeout, a lost connection or a 5xx status), GitHub
-  accepts it but the daemon cannot record that, or the daemon stops during the
-  attempt: `removed during a post: it may have been posted`. Check the pull
-  request when that matters.
+An attempt leaves doubt behind when no answer settles it (a timeout, a lost
+connection or a 5xx status), when GitHub accepts the comment but the daemon
+cannot record that, or when the daemon stops during it. The doubt stays with
+the request: a later refusal, which speaks only for its own attempt, does not
+clear it. Only a recorded post ends it.
+
+A removed request then reads as one of these:
+
+- `posted <comment URL>`: an attempt open at the time of removal was accepted.
+- `removed`: no attempt was made, or GitHub refused every one with a client
+  error (a 4xx status), such as a missing permission.
+- `removed, but it may have been posted`: at least one attempt left doubt,
+  whether the request was removed during it or while waiting for a retry. Check
+  the pull request when that matters.
+
+Attempts made by a daemon from an earlier release are not recorded, unless one
+was still open when the new daemon started.
 
 ### Unknown identifiers
 

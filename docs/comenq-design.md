@@ -461,8 +461,7 @@ shipped client exposes eight subcommands, all sharing a global `--socket` flag
   | `posted`, without URL    | `posted`                   | 0    |
   | `removed`                | `removed`                  | 0    |
   | `removal_pending`        | `removal pending: ...`     | 1    |
-  | `removed_during_post`    | `removed during a ...`     | 0    |
-  | `removed_during_post`    | `removed during a ...`     | 0    |
+  | `removed_unconfirmed`    | `removed, but it ...`      | 0    |
   | `unknown`                | none (message on stderr)   | 2    |
   | error or transport fault | none (message on stderr)   | 2    |
 
@@ -472,10 +471,11 @@ shipped client exposes eight subcommands, all sharing a global `--socket` flag
   `await` resurfacing an old URL (see §3.2). Posting history could not hold
   these records: it is append-only, `hist` pages it by byte offset, and it is
   never pruned, whereas removal records are bounded. An entry removed while its
-  post is in flight reads as `removal_pending` until the attempt ends, and as
-  `removed_during_post` if nothing showed whether the comment was created. A
-  daemon that predates the request rejects it, and the client reports that the
-  daemon needs updating; there is no fallback to `await`.
+  post is in flight reads as `removal_pending` until the attempt ends. A
+  removed entry reads as `removed_unconfirmed` if any attempt ended without
+  showing that the comment was not created, whether or not it was in flight at
+  removal. A daemon that predates the request rejects it, and the client
+  reports that the daemon needs updating; there is no fallback to `await`.
 
   The rule is a pure function in `comenq-domain` (`request_status`), and the
   retention limit is part of `QueuePolicy`. The history search stays in the
@@ -713,32 +713,40 @@ when the entry was claimed, `attempt`, the claim token of the open posting
 attempt. Only a definite refusal (a 4xx status from GitHub) clears `attempt`; a
 timeout, lost connection or 5xx status leaves it, as does a success that could
 not be written to history. A recorded successful post clears the marker.
-Markers from earlier releases have neither field and are dated by their
-modification time; earlier daemons ignore both. Once more than 4,352 markers
-exist, the daemon keeps the newest 4,096, ordering ties within a second by
-modification time and then identifier, besides any marker whose identifier has
-a success in history. Pruning runs when the queue opens and, in the background,
-after `del`; a marker is unlinked only if it is unchanged when read again under
-the lock that writers take.
+
+Doubt about an attempt outlives it, so it is kept on the entry itself as
+`unconfirmed`: set when a claim is released without a refusal, and when startup
+or worker recovery reclaims a claimed entry. No later refusal clears it, `del`
+copies it into the marker, and a new `put` under the same identifier starts
+without it. The field is omitted while false, and earlier daemons ignore it and
+drop it when they rewrite the entry. A marker that cannot be settled after a
+refusal keeps its `attempt`; the claim is released all the same. Markers from
+earlier releases have neither field and are dated by their modification time;
+earlier daemons ignore both. Once more than 4,352 markers exist, the daemon
+keeps the newest 4,096, ordering ties within a second by modification time and
+then identifier, besides any marker whose identifier has a success in history.
+Pruning runs when the queue opens and, in the background, after `del`; a marker
+is unlinked only if it is unchanged when read again under the lock that writers
+take.
 
 The store admits at most 1,024 pending entries and caps total accounted queue
 data at 32 MiB. Accounting includes each regular entry file's raw bytes plus
 its remaining mutation reservation. New puts reserve up to 80 bytes each;
 existing valid entries' remaining reservation is derived from the serialized
-widths of their mutable `order` and `claim_token` fields and, for legacy
-entries, the missing incarnation field. Claim, ordering and incarnation updates
-consume that reservation, and writes preserve the remaining aggregate headroom.
-A new `put` is rejected before persistence if its serialized entry would exceed
-2 MiB minus the 80-byte reservation, or if it would exceed the aggregate
-budget. On startup, the daemon fails closed if the number of existing regular
-`.json` files exceeds 1,024, or their raw bytes plus remaining reservations
-exceed 32 MiB. It also fails closed if a valid entry lacks enough room below
-the 2 MiB per-file cap for every reachable `order`, `claim_token` or
-incarnation mutation. Startup leaves these files untouched; an operator must
-remove or repair the excess data before restarting. Reads accept files up to 2
-MiB; oversized or corrupt files are logged and skipped by `entries()`, provided
-the startup count and aggregate-size checks pass. Their raw bytes still count
-towards the aggregate admission budget.
+widths of their mutable `order`, `claim_token` and `unconfirmed` fields and,
+for legacy entries, the missing incarnation field. Claim, ordering, doubt and
+incarnation updates consume that reservation, and writes preserve the remaining
+aggregate headroom. A new `put` is rejected before persistence if its
+serialized entry would exceed 2 MiB minus the 80-byte reservation, or if it
+would exceed the aggregate budget. On startup, the daemon fails closed if the
+number of existing regular `.json` files exceeds 1,024, or their raw bytes plus
+remaining reservations exceed 32 MiB. It also fails closed if a valid entry
+lacks enough room below the 2 MiB per-file cap for every reachable `order`,
+`claim_token` or incarnation mutation. Startup leaves these files untouched; an
+operator must remove or repair the excess data before restarting. Reads accept
+files up to 2 MiB; oversized or corrupt files are logged and skipped by
+`entries()`, provided the startup count and aggregate-size checks pass. Their
+raw bytes still count towards the aggregate admission budget.
 
 The `list` response contains at most 1,024 scheduled entries, and client and
 daemon response bodies are limited to 2 MiB. If the complete ordered list would
@@ -1365,7 +1373,7 @@ Replies use one tagged `Response` per connection. `put` replies include an
 `entry`, `list` replies include `entries`, and `hist` replies include `history`
 and a `next_cursor` when more records remain. `status` replies include a
 `status` object, tagged by `state`: `queued` (with `eta_seconds`), `posted`
-(with `comment_url`, possibly null), `removal_pending`, `removed_during_post`,
+(with `comment_url`, possibly null), `removal_pending`, `removed_unconfirmed`,
 `removed` or `unknown`. For example:
 
 ```json

@@ -113,10 +113,11 @@ A request that is still queued prints
 .B queued
 followed by its ETA. One removed while being posted prints
 .B "removal pending: a post is in progress"
-until the attempt ends. If GitHub then neither accepts nor refuses the comment,
-or the daemon stops during the attempt, it prints
-.B "removed during a post: it may have been posted"
-and counts as completed.
+until the attempt ends. A removed request prints
+.B "removed, but it may have been posted"
+if any attempt ended without GitHub accepting or refusing the comment, or was
+cut off by the daemon stopping, even when a later attempt was refused. It
+counts as completed.
 The command never changes the queue, takes no
 .B await
 waiter place and uses the client reply deadline of five seconds. The daemon

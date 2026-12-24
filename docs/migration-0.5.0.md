@@ -35,12 +35,17 @@ Requests removed before the upgrade are reported as removed if the daemon still
 holds their deletion markers, subject to the retention described in the
 [users' guide](users-guide.md#unknown-identifiers).
 
+Posting attempts that failed before the upgrade are not recorded either, so a
+request queued then and removed afterwards reads as `removed` even if one of
+those attempts might have created the comment. An attempt still open when the
+new daemon starts is recorded.
+
 ## What does not need to change
 
 Existing commands keep their output, exit statuses and wire format, and a new
 daemon serves older clients. The daemon now records a removal time, and any
-posting attempt open at the time, in its deletion markers; a daemon from the
-previous release still reads them.
+posting attempt open or in doubt at the time, in its deletion markers; a daemon
+from the previous release still reads them.
 
 Library consumers: `comenq_lib::protocol` gains `Request::Status`,
 `RequestState` and a `status` field on `Response::Ok`, so exhaustive matches on

@@ -160,11 +160,17 @@ domain's `RequestStatus` to the wire `RequestState`.
 A marker written while the entry was claimed carries the claim token as
 `attempt`. While that token is the worker's unsettled one (held in memory, set
 by the claim and cleared by completion, release or worker recovery) the request
-is `RemovalPending`; afterwards it is `RemovedDuringPost`. A successful post
-clears the marker. A refusal (a GitHub 4xx status) clears `attempt`, leaving
-`Removed`; a timeout, lost connection or server error leaves it, as does a
-restart. A marker that cannot be parsed is an error, so the client reports that
-it cannot tell.
+is `RemovalPending`; afterwards it is `RemovedUnconfirmed`. A successful post
+clears the marker. A refusal (a GitHub 4xx status) clears `attempt`; a timeout,
+lost connection or server error leaves it, as does a restart.
+
+The entry's `unconfirmed` flag carries doubt from one attempt to the next.
+`QueueService::release_unconfirmed` sets it, as does the reclaiming of a
+claimed entry at startup or worker recovery, and `del` copies it into the
+marker. A marker with no `attempt` therefore reads `Removed` only when the flag
+is unset. A failure to settle a marker after a refusal is logged, never
+returned, so the claim is always released. A marker that cannot be parsed is an
+error, so the client reports that it cannot tell.
 
 A marker records `removed_at`, taken from the queue's clock. Markers written by
 earlier releases lack it and are dated by their modification time, which also
