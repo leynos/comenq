@@ -88,7 +88,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@ca8551858ad49a5c974eba543d11ca154061d4c0
+        uses: leynos/shared-actions/.github/actions/setup-rust@20f4777cfc7619634408ce15b3761ec1f244d7ef
         with:
           install-mold: 'true'
       - name: Validate the operator inputs
