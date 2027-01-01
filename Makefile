@@ -14,13 +14,20 @@ MDTABLEFIX ?= mdtablefix
 MDTABLEFIX_SELECT = --git --include-untracked
 MDTABLEFIX_RULES = --wrap --renumber --breaks --ellipsis --fences
 WHITAKER ?= whitaker
+# Every uv call goes through the vendored helper, which cleans the environment,
+# uses the global uv cache, runs offline first and goes online at most once. See
+# https://github.com/leynos/shared-actions/tree/main/uv_gate for the contract.
+# Called directly: typos-config-builder at a release tag, which the spelling
+# baseline requires.
+UV_GATE ?= python3 scripts/uv_gate.py
 UV ?= uv
-UV_ENV = UV_CACHE_DIR=.uv-cache UV_TOOL_DIR=.uv-tools
+# The helper finds uv on PATH, so a caller's UV=/path/to/uv is honoured by putting
+# that uv's directory first on PATH for every recipe.
+export PATH := $(if $(findstring /,$(UV)),$(patsubst %/,%,$(dir $(UV))):)$(PATH)
 NIXIE_VERSION ?= 1.1.0
-NIXIE = $(UV_ENV) $(UV) tool run --python 3.14 \
-	--from nixie-cli@$(NIXIE_VERSION) nixie
+NIXIE = $(UV_GATE) tool --python 3.14 --from nixie-cli@$(NIXIE_VERSION) -- nixie
 TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
-TYPOS_CONFIG_BUILDER = $(UV_ENV) $(UV) tool run --python 3.14 --from \
+TYPOS_CONFIG_BUILDER = $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
 	typos-config-builder
 COV_MIN ?= 0 # Minimum line coverage percentage for coverage targets
@@ -57,9 +64,7 @@ release: target/release/$(APP) ## Build release binary
 # bump of the pin, not as a silent upgrade. `.github/cv005.toml` holds the
 # parameters only.
 CV005_CONTRACTS_REF ?= cabf105ae230e3759cf77b1c2d1d73ea0b67e9a9
-CV005_CONTRACTS = $(UV_ENV) $(UV) tool run --python 3.13 \
-	--from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' \
-	cv005-contracts
+CV005_CONTRACTS = $(UV_GATE) tool --python 3.13 --from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' -- cv005-contracts
 
 all: release spelling check-cv005 ## Default target builds release binary and checks spelling
 
@@ -90,7 +95,7 @@ check-cv005: ## Run the shared CV-005 contract against this repository
 	$(CV005_CONTRACTS) check --repository .
 
 test-workflow-contracts: check-cv005 ## Validate the workflow contracts (CV-005 CodeScene coverage, mutation testing)
-	$(UV_ENV) $(UV) run --python 3.13 --with 'pytest>=8,<10' --with 'pyyaml>=6,<7' --with 'hypothesis>=6,<7' pytest tests/workflow_contracts -q
+	$(UV_GATE) tool --python 3.13 --from 'pytest==9.0.2' --with 'pyyaml>=6,<7' --with 'hypothesis>=6,<7' -- pytest tests/workflow_contracts -q
 
 # The live smoke harness is deliberately outside `all` and `test`: it
 # dispatches real workflows, waits for runners, and may post a comment. The
@@ -110,12 +115,12 @@ target/%/$(APP): ## Build binary in debug or release mode
 # The repository's Python is the workflow contract tests under tests/.
 # Interrogate scans each target recursively, subject to its default exclusions.
 INTERROGATE_VERSION ?= 1.7.0
-INTERROGATE_TARGETS ?= tests
+INTERROGATE_TARGETS ?= tests scripts
 # Level 2 prints a MISSED row per undocumented definition, which the
 # `interrogate` recipe below looks for: the rounded percentage alone can pass a
 # lone gap.
 INTERROGATE_FLAGS ?= -vv --fail-under 100
-INTERROGATE ?= $(UV_ENV) $(UV) tool run --python 3.13 --from 'interrogate==$(INTERROGATE_VERSION)' interrogate
+INTERROGATE ?= $(UV_GATE) tool --python 3.13 --from 'interrogate==$(INTERROGATE_VERSION)' -- interrogate
 
 # Interrogate rounds its percentage to one decimal, so `--fail-under 100` alone
 # can pass a lone gap in a large repository. This recipe also fails when `grep`
